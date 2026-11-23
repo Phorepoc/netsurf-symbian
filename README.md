@@ -49,7 +49,5 @@ all of this on every release (`.github/workflows/release.yml`), and `recipes/sis
 
 ## License
 
-Our files are GPL-2.0-only, the license of NetSurf, because the engine links it into one DLL. The other libraries keep their
-own licenses, which `NOTICE` lists.
-
-Contributions are welcome under the same terms. Add your name to `AUTHORS` in your first pull request.
+This repository is under NetSurf's licence (GPL-2.0-only), as port work on NetSurf; the engine links into one DLL. The other libraries keep their own licenses, which `NOTICE` lists.
+Files adapted from other projects keep their authors' copyright (see `AUTHORS` and `NOTICE`). Contributions are under the same terms. Add your name to `AUTHORS` in your first pull request.
