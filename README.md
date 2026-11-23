@@ -8,7 +8,7 @@ The engine is never part of an OS image. It ships as a SIS file, `netsurf-symbia
 `netsurf-symbian-arm.sis` for ARM devices, and you install it from the Catalogue store. The SIS carries the licence texts,
 `NOTICE` and the written source offer.
 
-We don't keep a copy of NetSurf here. The recipes download the tree named in `sources.lock` and the libraries it needs, check
+This repository does not keep a copy of NetSurf. The recipes download the tree named in `sources.lock` and the libraries it needs, check
 each one against its SHA-256, and build them for Phorepoc OS. This repository holds the port itself, the patches and the
 recipes.
 
@@ -41,7 +41,7 @@ all of this on every release (`.github/workflows/release.yml`), and `recipes/sis
 - `os/src/phewebengine_netsurf/` is the plug-in: `phewebengine_netsurf.cpp` is the ECom adapter, and `phengine_ns.c` drives
   NetSurf on its own thread and draws pages into a bitmap the browser shows.
 - `os/src/netsurf/` has the header that closes a few Open C gaps in every NetSurf file.
-- `patches/` are our changes to the NetSurf tree: platform guards for Symbian's libc, the resource path of the engine, a
+- `patches/` are Phorepoc's changes to the NetSurf tree: platform guards for Symbian's libc, the resource path of the engine, a
   stack size for QuickJS and a fix for `document.title`.
 - `os/data/netsurf/` has the `Choices` files, which name the fonts of the Phorepoc images and the CA bundle.
 - `recipes/` downloads and builds NetSurf and the libraries it needs: curl, libpng, libjpeg, libwebp, Expat, FreeType and QuickJS-ng.

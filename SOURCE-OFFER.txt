@@ -19,13 +19,13 @@ it from:
   1. The unmodified upstream sources, each pinned by SHA-256 in sources.lock of the repository below (the NetSurf tree from
      https://github.com/etonedemid/netsurf-switch at commit 29d910fc28e6e0c816eea4a86bae4e40f2ac699d, quickjs-ng 0.17.0 from
      https://github.com/quickjs-ng/quickjs, curl, libpng, libjpeg, libwebp, Expat, FreeType, and mbedTLS through the tls repository).
-  2. Our changes to them (patches/), our own files, and the scripts that fetch, patch, build and package the engine:
+  2. Phorepoc's changes to them (patches/), Phorepoc's own files, and the scripts that fetch, patch, build and package the engine:
        https://github.com/Phorepoc/netsurf-symbian   (the release tag of this package)
      with the toolchain images and build tools in https://github.com/Phorepoc/toolchain and https://github.com/Phorepoc/pdk,
      the TLS layer in https://github.com/Phorepoc/tls and the plug-in interface in https://github.com/Phorepoc/webengine.
 
 Written offer: if the links above are no longer available, send a request to the address given on the Phorepoc
-organisation page https://github.com/Phorepoc and we will send you the corresponding source on a medium of your choice
+organisation page https://github.com/Phorepoc and Phorepoc will send you the corresponding source on a medium of your choice
 for the cost of the medium.
 
 NetSurf is a trademark of the NetSurf Browser Project and is used here only to name the software.
