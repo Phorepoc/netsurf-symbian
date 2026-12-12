@@ -169,7 +169,10 @@ extern "C" void phns_heap_tick(int aLive, int aHandshakes, int aKeys, int aKeyPo
 static void FaultHandler(TExcType aType)
 	{
 	User::SetExceptionHandler(NULL, 0);           // a second fault panics as usual
-	const uintptr_t anchor = (uintptr_t)&phns_log;
+	// read through a volatile: folded into the range test below, phns_log +/- 16 MB became a 32-bit absolute
+	// relocation that the x32 link could not encode
+	volatile uintptr_t anchorV = (uintptr_t)&phns_log;
+	const uintptr_t anchor = anchorV;
 	TBuf8<240> b;
 	b.Format(_L8("FAULT exc=%d phns_log=0x%Lx memcpy=0x%Lx fopen=0x%Lx malloc=0x%Lx sp=0x%Lx"), (TInt)aType, (TUint64)anchor,
 	         (TUint64)(uintptr_t)&memcpy, (TUint64)(uintptr_t)&fopen, (TUint64)(uintptr_t)&malloc, (TUint64)(uintptr_t)&b);
