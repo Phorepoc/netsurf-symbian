@@ -1,0 +1,17 @@
+--- a/netsurf/utils/log.c
++++ b/netsurf/utils/log.c
+@@ -267,7 +267,14 @@
+ 	/* sucessfull logging initialisation so log system info */
+ 	if (ret == NSERROR_OK) {
+ 		NSLOG(netsurf, INFO, "NetSurf version '%s'", netsurf_version);
++#ifdef __SYMBIAN32__
++		/* Phorepoc: uname() asks the socket server for the host name, which starts a network connection and
++		 * waits for it; with no usable access point the engine never finished starting. Log no machine line. */
++		(void)utsname;
++		if (1) {
++#else
+ 		if (uname(&utsname) < 0) {
++#endif
+ 			NSLOG(netsurf, INFO,
+ 			      "Failed to extract machine information");
+ 		} else {
