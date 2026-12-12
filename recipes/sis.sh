@@ -6,11 +6,12 @@
 # $PHOREPOC_BUILD/sis/netsurf-symbian-<arch>.sis (the DLL, its ECom registration, the resources and the CA bundle).
 set -eu
 ARCH=${PHOREPOC_ARCH:-x32}
-if [ "$ARCH" = arm ]; then KEY=phewebengine_netsurf_arm; AFL=--arm; else KEY=phewebengine_netsurf; AFL=; fi
+if [ "$ARCH" = arm ]; then KEY=phewebengine_netsurf_arm; AFL=--arm; else KEY=phewebengine_netsurf; AFL=; fi   # (arm64/x64: the x32 key, make_sis.py takes PHOREPOC_ARCH)
 # Link stubs: a name the DLL calls that no provider exports is linked to a stub that panics the caller (EUSRNIMP). The
 # emitter records them in <image>.linkstubs; the release fails on any name recipes/linkstubs.allow does not list
 # ("name  # reason" lines). A silent stub cost us SVG (libdom's XML binding was left out of the build).
-STUBS=$PHOREPOC_BUILD/x32img/phewebengine_netsurf.dll.linkstubs; [ "$ARCH" = arm ] && STUBS=$PHOREPOC_BUILD/arm/img/phewebengine_netsurf.dll.linkstubs
+case "$ARCH" in arm) STUBS=$PHOREPOC_BUILD/arm/img ;; arm64|x64) STUBS=$PHOREPOC_BUILD/${ARCH}img ;; *) STUBS=$PHOREPOC_BUILD/x32img ;; esac
+STUBS=$STUBS/phewebengine_netsurf.dll.linkstubs
 [ -f "$STUBS" ] || { echo "sis.sh: no $STUBS (the emitter's link-stub record)"; exit 1; }
 ALLOW=$(dirname "$0")/linkstubs.allow
 BAD=$(grep -v '^$' "$STUBS" | while read -r n; do grep -qE "^$n([[:space:]]|$)" "$ALLOW" 2>/dev/null || echo "$n"; done)

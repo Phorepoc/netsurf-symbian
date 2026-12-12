@@ -4,21 +4,23 @@
 # Sourced by the recipes. Runs inside the toolchain container (ghcr.io/phorepoc/base):
 #   PHOREPOC_PDK     the pdk checkout (tools/openc_cflags.py)
 #   PHOREPOC_BUILD   all generated files (default: ../core/build)
-#   PHOREPOC_ARCH or ARCH   x32 (default) or arm
+#   PHOREPOC_ARCH or ARCH   x32 (default), arm, or the 64-bit (LP64) arm64 / x64
 # Prerequisite: the tls repository's mbedTLS archive for the same architecture (prebuild.sh builds it).
 #
-#   OUT   what the registry entries link and stage: $PHOREPOC_BUILD/thirdparty/{x86,arm}/netsurf/{lib,include,res}
+#   OUT   what the registry entries link and stage: $PHOREPOC_BUILD/thirdparty/{x86,arm,arm64,x64}/netsurf/{lib,include,res}
 #   SRC   the patched NetSurf tree of this architecture
 NSS=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 : "${PHOREPOC_BUILD:=$NSS/../core/build}"
 : "${PHOREPOC_PDK:=$NSS/../pdk}"
 export PHOREPOC_BUILD PHOREPOC_PDK
 ARCH=${ARCH:-${PHOREPOC_ARCH:-x32}}
-if [ "$ARCH" = arm ]; then
-    TP=arm; CC=arm-none-eabi-gcc; AR=arm-none-eabi-ar; OBJCOPY=arm-none-eabi-objcopy; OCARM=--arm
-else
-    TP=x86; CC=gcc; AR=ar; OBJCOPY=objcopy; OCARM=
-fi
+case "$ARCH" in
+    arm)   TP=arm; CC=arm-none-eabi-gcc; AR=arm-none-eabi-ar; OBJCOPY=arm-none-eabi-objcopy; OCARM=--arm ;;
+    arm64) TP=arm64; CC=aarch64-linux-gnu-gcc; AR=aarch64-linux-gnu-ar; OBJCOPY=aarch64-linux-gnu-objcopy; OCARM="--arch arm64" ;;
+    x64)   TP=x64; CC=gcc; AR=ar; OBJCOPY=objcopy; OCARM="--arch x64" ;;
+    x32)   TP=x86; CC=gcc; AR=ar; OBJCOPY=objcopy; OCARM= ;;
+    *)     echo "ARCH must be x32, arm, arm64 or x64 (got '$ARCH')" >&2; exit 1 ;;
+esac
 export CC AR OBJCOPY ARCH
 JOBS=${JOBS:-$(nproc)}
 NS_WORK=$PHOREPOC_BUILD/netsurf-symbian-work

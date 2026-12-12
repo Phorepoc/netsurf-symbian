@@ -98,7 +98,7 @@ for lib in $LIBS; do
     flags=("${XF[@]}" -O2 -Wno-implicit-fallthrough -DGCC_BUILTIN_ATOMICS -Dalloca=__builtin_alloca "-DCONFIG_VERSION=\"0.17.0\""
            -include "$NSS/recipes/qjs_openc.h" -iquote "$S")
     # x32: GCC's switch lookup tables link out of range; ARM (ARMv6): no 64-bit __atomic ops, so no Atomics object
-    if [ "$ARCH" = arm ]; then flags+=(-D__STDC_NO_ATOMICS__=1); else flags+=(-fno-tree-switch-conversion); fi
+    case "$ARCH" in arm) flags+=(-D__STDC_NO_ATOMICS__=1) ;; x32) flags+=(-fno-tree-switch-conversion) ;; esac   # (arm64/x64: neither)
     write_flags libquickjs "${flags[@]}"
     printf '%s.c\n' quickjs libregexp libunicode dtoa qjs_compat | archive_lib libquickjs "$S"
     rm -rf "$OUT/qjs-include"; mkdir -p "$OUT/qjs-include/quickjs"; cp "$S/quickjs.h" "$OUT/qjs-include/quickjs/"

@@ -29,10 +29,21 @@ _DEFS = ["__SOFTFP=", "nsframebuffer", "small", "STMTEXPR=1", "WITH_CURL", "WITH
          "_POSIX_C_SOURCE=200809L", "_XOPEN_SOURCE=700", "_BSD_SOURCE", "_DEFAULT_SOURCE"]
 
 
+def _tp(arch):
+    """the thirdparty/ folder of an architecture (x32's is x86, as the tls repository's)"""
+    return "x86" if arch == "x32" else arch
+
+
+# The 64-bit builds (LP64: PHOREPOC_ARCH=arm64|x64) build the x32 entry with build_mmp_x32.py --arch: its paths and
+# archives are that architecture's.
+_LP64 = os.environ.get("PHOREPOC_ARCH") if os.environ.get("PHOREPOC_ARCH") in ("arm64", "x64") else None
+_X = _LP64 or "x32"
+
+
 def _flags(arch):
     """-I for NetSurf's own headers (the engine core is plain C against them) and the staged libnsfb ones."""
     src = f"{BUILD}/netsurf-symbian-work/{arch}/netsurf-all"
-    tp = "x86" if arch == "x32" else "arm"
+    tp = _tp(arch)
     dirs = [f"{src}/netsurf", f"{src}/netsurf/include", f"{src}/netsurf/frontends", f"{BUILD}/thirdparty/{tp}/netsurf/include/libnsfb"]
     dirs += [f"{src}/{lib}/include" for lib in _NS_LIBS[1:]]
     out = []
@@ -42,12 +53,12 @@ def _flags(arch):
 
 
 def _archives(arch):
-    tp = "x86" if arch == "x32" else "arm"
+    tp = _tp(arch)
     return [f"thirdparty/{tp}/netsurf/lib/{a}.a" if a != "libmbedtls" else f"thirdparty/{tp}/lib/libmbedtls.a" for a in _LIBS]
 
 
 def _res(arch):
-    tp = "x86" if arch == "x32" else "arm"
+    tp = _tp(arch)
     return [rf"resource\phenetsurf\{f}=thirdparty/{tp}/netsurf/res/{f}" for f in _RES]
 
 
@@ -56,8 +67,10 @@ COMPONENTS = {
     # browser frontend discovers and loads it (WebKit's implementation 0xE7016B10 first, then this 0xE7016B11).
     "phewebengine_netsurf": dict(mmp=os.path.join(OS_ROOT, "src/phewebengine_netsurf/group/phewebengine_netsurf.mmp"),
                                  allow_wsd=True, static_ctors=True, cdriver=True, rtti=False,
-                                 defs=_DEFS + ["PHE_NS_QJS"], flags=_flags("x32"), rom_data=_res("x32"),
-                                 x32_archives=_archives("x32")),
+                                 # (arm64: the ARM Open C libc has no millisecond clock for mbedTLS either)
+                                 defs=_DEFS + ["PHE_NS_QJS"] + (["MBEDTLS_PLATFORM_MS_TIME_ALT"] if _LP64 == "arm64" else []),
+                                 flags=_flags(_X), rom_data=_res(_X),
+                                 x32_archives=_archives("x32"), arm64_archives=_archives("arm64"), x64_archives=_archives("x64")),
     # The same plug-in on ARM (ARMv6 and up; mbedTLS needs the millisecond clock of entropy_symbian.cpp there).
     "phewebengine_netsurf_arm": dict(mmp=os.path.join(OS_ROOT, "src/phewebengine_netsurf/group/phewebengine_netsurf.mmp"),
                                      rom="phewebengine_netsurf.dll", device=True,

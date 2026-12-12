@@ -11,5 +11,5 @@ export ARCH=${PHOREPOC_ARCH:-x32} JOBS=${JOBS:-$(nproc)}
 tls=$(adaptation_dir tls)
 bash "$tls/recipes/fetch_mbedtls.sh"
 bash "$tls/recipes/fetch_cacert.sh"
-if [ "$ARCH" = arm ]; then bash "$tls/recipes/build_mbedtls.sh" --arm; else bash "$tls/recipes/build_mbedtls.sh"; fi
+case "$ARCH" in arm) bash "$tls/recipes/build_mbedtls.sh" --arm ;; arm64|x64) bash "$tls/recipes/build_mbedtls.sh" --arch "$ARCH" ;; *) bash "$tls/recipes/build_mbedtls.sh" ;; esac
 exec bash "$HERE/build.sh"
