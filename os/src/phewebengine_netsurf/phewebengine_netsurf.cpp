@@ -56,16 +56,18 @@ static TInt StartIapByName(const TDesC& aName)
 	return gConn.Start(pref);
 	}
 
-extern "C" void phns_hold_connection(const char* aIap)
+extern "C" int phns_hold_connection(const char* aIap)
 	{
 	if (gConnOpen)
-		return;
-	if (gSockServ.Connect() != KErrNone)
-		return;
-	if (gConn.Open(gSockServ) != KErrNone)
+		return 0;
+	TInt e = gSockServ.Connect();
+	if (e != KErrNone)
+		return e;
+	e = gConn.Open(gSockServ);
+	if (e != KErrNone)
 		{
 		gSockServ.Close();
-		return;
+		return e;
 		}
 	TUint count = 0;
 	TInt r = gConn.EnumerateConnections(count);
@@ -96,6 +98,7 @@ extern "C" void phns_hold_connection(const char* aIap)
 		gConn.Close();
 		gSockServ.Close();
 		}
+	return r;
 	}
 
 // trace: the serial log (Phorepoc), and C:\data\phenetsurf_trace.txt only when someone created that file (a device has no

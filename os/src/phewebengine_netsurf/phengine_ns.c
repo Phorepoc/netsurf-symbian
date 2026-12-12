@@ -609,7 +609,7 @@ static int find_resources(void)
 	return -1;
 }
 
-extern void phns_hold_connection(const char *iap);   /* phewebengine_netsurf.cpp: keeps the access point up */
+extern int phns_hold_connection(const char *iap);   /* phewebengine_netsurf.cpp: keeps the access point up */
 extern void ram_register_surface(void);      /* libnsfb: only a constructor references it, so the archive member needs a real reference */
 static int ns_start(void)
 {
@@ -636,8 +636,16 @@ static int ns_start(void)
 	if (f) fclose(f);
 	ifr.ifr_name[strcspn(ifr.ifr_name, "\r\n")] = 0;
 	trace("ns: setdefaultif", ifr.ifr_name);
-	setdefaultif(&ifr);
-	phns_hold_connection(ifr.ifr_name);
+	{
+		const int sr = setdefaultif(&ifr), hr = phns_hold_connection(ifr.ifr_name);
+		if (hr != 0 && (sr != 0 || hr == -1 /* KErrNotFound: no such access point */)) {
+			/* no usable access point and none up: the first socket (curl's IPv6 probe in fetcher_init) started an
+			 * unnamed connection and waited for it forever, so the engine never started. Sockets now fail at once
+			 * and a page load reports no network. */
+			trace("ns: no access point, network off", ifr.ifr_name);
+			unsetdefaultif(0);
+		}
+	}
 	if (netsurf_register(&tbl) != NSERROR_OK) { trace("ns: register failed", NULL); return -1; }
 	respaths = fb_init_resource_path(RESDIR);
 	nslog_init(nslog_stream_configure, &argc, argv);
