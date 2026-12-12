@@ -44,6 +44,7 @@
 #include "netsurf/netsurf.h"
 #include "content/fetch.h"
 #include "content/hlcache.h"
+#include "netsurf/content.h"     /* hlcache_handle_get_url: without it C assumed an int and cut the 64-bit pointer */
 #include "netsurf/download.h"
 #include "desktop/download.h"
 
