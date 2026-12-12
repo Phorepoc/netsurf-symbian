@@ -11,6 +11,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <ecom/implementationproxy.h>
 #include <es_sock.h>
 #include <es_enum.h>
@@ -160,38 +161,44 @@ extern "C" void phns_heap_tick(int aLive, int aHandshakes, int aKeys, int aKeyPo
 // Crash finder (a device has no debug port and no crash log): an exception handler on the engine threads. On a fault it
 // logs the plug-in's runtime address of phns_log (to rebase the link map) and every stack word that points into the plug-in's
 // code (the faulting pc/lr are among them: the kernel builds the exception frame on this stack), then lets the fault proceed.
+// Addresses are pointer-sized (uintptr_t; printed as 64-bit, %Lx): on a 64-bit build a 32-bit copy of the stack pointer
+// faulted inside this handler and hid the real fault.
 static void FaultHandler(TExcType aType)
 	{
 	User::SetExceptionHandler(NULL, 0);           // a second fault panics as usual
-	const TUint anchor = (TUint)&phns_log;
-	TBuf8<200> b;
-	b.Format(_L8("FAULT exc=%d phns_log=0x%08x memcpy=0x%08x fopen=0x%08x malloc=0x%08x sp=0x%08x"), (TInt)aType, anchor,
-	         (TUint)&memcpy, (TUint)&fopen, (TUint)&malloc, (TUint)&b);
+	const uintptr_t anchor = (uintptr_t)&phns_log;
+	TBuf8<240> b;
+	b.Format(_L8("FAULT exc=%d phns_log=0x%Lx memcpy=0x%Lx fopen=0x%Lx malloc=0x%Lx sp=0x%Lx"), (TInt)aType, (TUint64)anchor,
+	         (TUint64)(uintptr_t)&memcpy, (TUint64)(uintptr_t)&fopen, (TUint64)(uintptr_t)&malloc, (TUint64)(uintptr_t)&b);
 	b.Append(TChar(0));
 	phns_log((const char*)b.Ptr());
 	TThreadStackInfo si;
-	TUint sp = (TUint)&b;
+	const uintptr_t sp = (uintptr_t)&b;
 	const TInt sr = RThread().StackInfo(si);
-	TUint top = (sp & ~3u) + 0x6000;              // no stack info: scan 24 KB above sp
-	if (sr == KErrNone && (TUint)si.iBase > sp && (TUint)si.iBase < top)
-		top = (TUint)si.iBase;
-	b.Format(_L8("FAULT stackinfo r=%d base=0x%08x limit=0x%08x scan to 0x%08x"), sr, (TUint)si.iBase, (TUint)si.iLimit, top);
+	uintptr_t top = (sp & ~(uintptr_t)7) + 0x6000;   // no stack info: scan 24 KB above sp
+	if (sr == KErrNone && (uintptr_t)si.iBase > sp && (uintptr_t)si.iBase < top)
+		top = (uintptr_t)si.iBase;
+	b.Format(_L8("FAULT stackinfo r=%d base=0x%Lx limit=0x%Lx scan to 0x%Lx"), sr, (TUint64)(uintptr_t)si.iBase,
+	         (TUint64)(uintptr_t)si.iLimit, (TUint64)top);
 	b.Append(TChar(0));
 	phns_log((const char*)b.Ptr());
-	for (TUint a = sp & ~31u; a < top; a += 32)      // the whole used stack, raw, 8 words a line
+	for (uintptr_t a = sp & ~(uintptr_t)31; a < top; a += 32)      // the whole used stack, raw, 8 words a line
 		{
 		const TUint* q = (const TUint*)a;
-		b.Format(_L8("RAW %08x: %08x %08x %08x %08x %08x %08x %08x %08x"), a, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
+		b.Format(_L8("RAW %Lx: %08x %08x %08x %08x %08x %08x %08x %08x"), (TUint64)a, q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
 		b.Append(TChar(0));
 		phns_log((const char*)b.Ptr());
 		}
+	// every stack slot that holds an address within 16 MB of this plug-in's code (the faulting pc/lr are among them: the
+	// kernel builds the exception frame on this stack)
 	TInt n = 0;
-	for (TUint a = sp & ~3u; a < top && n < 200; a += 4)
+	for (uintptr_t a = sp & ~(uintptr_t)(sizeof(uintptr_t) - 1); a < top && n < 200; a += sizeof(uintptr_t))
 		{
-		const TUint w = *(const TUint*)a;
-		if (w >= 0x70000000u && w < 0x90000000u && (w & 1 || (w & 3) == 0))   // code in the 0x7xxxxxxx-0x8xxxxxxx range
+		const uintptr_t w = *(const uintptr_t*)a;
+		const intptr_t d = (intptr_t)(w - anchor);
+		if (d > -0x1000000 && d < 0x1000000)
 			{
-			b.Format(_L8("FAULT stk+0x%x 0x%08x (anchor%+d)"), a - sp, w, (TInt)(w - anchor));
+			b.Format(_L8("FAULT stk+0x%x 0x%Lx (anchor%+d)"), (TInt)(a - sp), (TUint64)w, (TInt)d);
 			b.Append(TChar(0));
 			phns_log((const char*)b.Ptr());
 			n++;
