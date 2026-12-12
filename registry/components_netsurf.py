@@ -70,7 +70,11 @@ COMPONENTS = {
                                  # (arm64: the ARM Open C libc has no millisecond clock for mbedTLS either)
                                  defs=_DEFS + ["PHE_NS_QJS"] + (["MBEDTLS_PLATFORM_MS_TIME_ALT"] if _LP64 == "arm64" else []),
                                  flags=_flags(_X), rom_data=_res(_X),
-                                 x32_archives=_archives("x32"), arm64_archives=_archives("arm64"), x64_archives=_archives("x64")),
+                                 x32_archives=_archives("x32"), arm64_archives=_archives("arm64"), x64_archives=_archives("x64"),
+                                 # 64-bit (an ELF -shared link, lp64link.py): the archives' names stay unexported and unused code
+                                 # is dropped, as the x32 and ARM links do (libwebp's encoder-side WebPGetColorPalette was kept
+                                 # and its palette.c callee became a link stub)
+                                 ldflags=["-Wl,--exclude-libs,ALL", "-Wl,--gc-sections"]),
     # The same plug-in on ARM (ARMv6 and up; mbedTLS needs the millisecond clock of entropy_symbian.cpp there).
     "phewebengine_netsurf_arm": dict(mmp=os.path.join(OS_ROOT, "src/phewebengine_netsurf/group/phewebengine_netsurf.mmp"),
                                      rom="phewebengine_netsurf.dll", device=True,
