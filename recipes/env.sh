@@ -5,9 +5,11 @@
 #   PHOREPOC_PDK     the pdk checkout (tools/openc_cflags.py)
 #   PHOREPOC_BUILD   all generated files (default: ../core/build)
 #   PHOREPOC_ARCH or ARCH   x32 (default), arm, or the 64-bit (LP64) arm64 / x64
-# Prerequisite: the tls repository's OpenSSL archives for the same architecture (prebuild.sh builds them).
+#   NS_TLS           openssl (default), or mbedtls: the package for older phones (ARM)
+# Prerequisite: the tls repository's archives of that library for the same architecture (prebuild.sh builds them).
 #
 #   OUT   what the registry entries link and stage: $PHOREPOC_BUILD/thirdparty/{x86,arm,arm64,x64}/netsurf/{lib,include,res}
+#         (netsurf-mbedtls for NS_TLS=mbedtls)
 #   SRC   the patched NetSurf tree of this architecture
 NSS=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 : "${PHOREPOC_BUILD:=$NSS/../core/build}"
@@ -25,10 +27,13 @@ export CC AR OBJCOPY ARCH
 JOBS=${JOBS:-$(nproc)}
 NS_WORK=$PHOREPOC_BUILD/netsurf-symbian-work
 DL=$NS_WORK/dl
-V=$NS_WORK/$ARCH
+NS_TLS=${NS_TLS:-openssl}
+case "$NS_TLS" in openssl) VAR= ;; mbedtls) VAR=-mbedtls ;; *) echo "NS_TLS must be openssl or mbedtls (got '$NS_TLS')" >&2; exit 1 ;; esac
+export NS_TLS
+V=$NS_WORK/$ARCH$VAR
 SRC=$V/netsurf-all
-OUT=$PHOREPOC_BUILD/thirdparty/$TP/netsurf
-TLS_LIB=$PHOREPOC_BUILD/thirdparty/$TP/lib      # libssl.a, libcrypto.a (the tls repository)
+OUT=$PHOREPOC_BUILD/thirdparty/$TP/netsurf$VAR
+TLS_LIB=$PHOREPOC_BUILD/thirdparty/$TP/lib      # libssl.a + libcrypto.a, or libmbedtls.a (the tls repository)
 # OpenSSL 3's headers (one directory for x32 and arm, one for each 64-bit architecture); they go first on every line, Open C
 # has headers of OpenSSL 0.9.8 under the same names
 case "$ARCH" in arm64|x64) OPENSSL_INC=$PHOREPOC_BUILD/thirdparty/include/openssl3-$ARCH ;; *) OPENSSL_INC=$PHOREPOC_BUILD/thirdparty/include/openssl3 ;; esac

@@ -6,7 +6,7 @@
 -# No OpenSSL port for Switch; TLS comes from curl+mbedtls.
 -override NETSURF_USE_OPENSSL := NO
 +# Phorepoc: OpenSSL 3 (the tls repository) under curl; NetSurf reads and keeps the certificate chain of a page with it.
-+override NETSURF_USE_OPENSSL := YES
++# (recipes/build_netsurf.sh says NETSURF_USE_OPENSSL=YES, or NO for older phones, where curl has mbedTLS)
  
  
  

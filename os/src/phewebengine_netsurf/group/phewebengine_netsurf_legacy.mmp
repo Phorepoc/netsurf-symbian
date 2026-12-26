@@ -1,0 +1,36 @@
+// Copyright The Phorepoc Authors
+// SPDX-License-Identifier: GPL-2.0-only
+
+// phewebengine_netsurf_legacy.mmp -- the NetSurf engine for older Symbian phones: phewebengine_netsurf.mmp with mbedTLS under
+// curl instead of OpenSSL, which is several times as large. The name of the DLL differs (the ECom registration goes by it), the
+// implementation and the package UID are the same, so one replaces the other.
+TARGET			phewebengine_netsurf_legacy.dll
+TARGETTYPE		plugin
+MACRO			PHE_NS_QJS
+MACRO			PHE_NS_MBEDTLS
+UID				0x10009D8D 0xE7016B11
+// user capabilities only (a self-signed SIS grants these); >= the host browser's
+CAPABILITY		NetworkServices LocalServices ReadUserData WriteUserData UserEnvironment
+VENDORID		0
+EPOCALLOWDLLDATA
+
+OS_LAYER_SYSTEMINCLUDE_SYMBIAN
+OS_LAYER_LIBC_SYSTEMINCLUDE
+USERINCLUDE		..
+
+SOURCEPATH		..
+SOURCE			phengine_ns.c
+SOURCE			phewebengine_netsurf.cpp
+// the entropy source and the clock mbedTLS needs, from the tls repository
+SOURCEPATH		../../mbedtls
+SOURCE			entropy_symbian.cpp
+
+SOURCEPATH		..
+START RESOURCE	phewebengine_netsurf.rss
+TARGET			phewebengine_netsurf_legacy.rsc
+END
+
+LIBRARY			euser.lib efsrv.lib ecom.lib esock.lib commdb.lib
+LIBRARY			libc.lib libm.lib libpthread.lib libz.lib
+UNPAGED
+SMPSAFE

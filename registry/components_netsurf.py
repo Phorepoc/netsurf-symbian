@@ -40,11 +40,12 @@ _LP64 = os.environ.get("PHOREPOC_ARCH") if os.environ.get("PHOREPOC_ARCH") in ("
 _X = _LP64 or "x32"
 
 
-def _flags(arch):
-    """-I for NetSurf's own headers (the engine core is plain C against them) and the staged libnsfb ones."""
-    src = f"{BUILD}/netsurf-symbian-work/{arch}/netsurf-all"
+def _flags(arch, var=""):
+    """-I for NetSurf's own headers (the engine core is plain C against them) and the staged libnsfb ones; var = "-mbedtls":
+    the build for older phones (recipes/env.sh, NS_TLS)."""
+    src = f"{BUILD}/netsurf-symbian-work/{arch}{var}/netsurf-all"
     tp = _tp(arch)
-    dirs = [f"{src}/netsurf", f"{src}/netsurf/include", f"{src}/netsurf/frontends", f"{BUILD}/thirdparty/{tp}/netsurf/include/libnsfb"]
+    dirs = [f"{src}/netsurf", f"{src}/netsurf/include", f"{src}/netsurf/frontends", f"{BUILD}/thirdparty/{tp}/netsurf{var}/include/libnsfb"]
     dirs += [f"{src}/{lib}/include" for lib in _NS_LIBS[1:]]
     out = []
     for d in dirs:
@@ -57,14 +58,16 @@ def _openssl_inc(arch):
     return f"{BUILD}/thirdparty/include/openssl3" + (f"-{arch}" if arch in ("arm64", "x64") else "")
 
 
-def _archives(arch):
+def _archives(arch, var=""):
     tp = _tp(arch)
-    return [f"thirdparty/{tp}/netsurf/lib/{a}.a" if a not in ("libssl", "libcrypto") else f"thirdparty/{tp}/lib/{a}.a" for a in _LIBS]
+    libs = [a for a in _LIBS if a != "libcrypto"] if var else _LIBS
+    tls = {"libssl": "libmbedtls"} if var else {"libssl": "libssl", "libcrypto": "libcrypto"}
+    return [f"thirdparty/{tp}/lib/{tls[a]}.a" if a in tls else f"thirdparty/{tp}/netsurf{var}/lib/{a}.a" for a in libs]
 
 
-def _res(arch):
+def _res(arch, var=""):
     tp = _tp(arch)
-    return [rf"resource\phenetsurf\{f}=thirdparty/{tp}/netsurf/res/{f}" for f in _RES]
+    return [rf"resource\phenetsurf\{f}=thirdparty/{tp}/netsurf{var}/res/{f}" for f in _RES]
 
 
 COMPONENTS = {
@@ -86,6 +89,13 @@ COMPONENTS = {
                                      incs_first=[_openssl_inc("arm")], arm_incs_first=True,
                                      defs=_DEFS + ["PHE_NS_QJS"], flags=_flags("arm"),
                                      rom_data=_res("arm"), arm_archives=_archives("arm")),
+    # For older Symbian phones: curl over mbedTLS, a package of its own (netsurf-symbian-legacy-arm.sis), never in an image.
+    "phewebengine_netsurf_legacy": dict(mmp=os.path.join(OS_ROOT, "src/phewebengine_netsurf/group/phewebengine_netsurf_legacy.mmp"),
+                                        device=True, package_only=True, arm_only=True,
+                                        allow_wsd=True, static_ctors=True, cdriver=True, rtti=False,
+                                        defs=_DEFS + ["PHE_NS_QJS", "PHE_NS_MBEDTLS", "MBEDTLS_PLATFORM_MS_TIME_ALT"],
+                                        flags=_flags("arm", "-mbedtls"), rom_data=_res("arm", "-mbedtls"),
+                                        arm_archives=_archives("arm", "-mbedtls")),
 }
 
 # The engine plug-in ships only as a SIS, so it is LOADED FROM RAM, where the loader validates each image (the export

@@ -14,7 +14,7 @@ recipes.
 
 ## Building
 
-NetSurf needs the [tls](https://github.com/Phorepoc/tls) repository for OpenSSL and the certificates the engine trusts, and
+NetSurf needs the [tls](https://github.com/Phorepoc/tls) repository for OpenSSL, mbedTLS and the certificates the engine trusts, and
 the [webengine](https://github.com/Phorepoc/webengine) repository for the plug-in interface. Check out core, the
 [pdk](https://github.com/Phorepoc/pdk), tls, webengine and this repository side by side, and run `phe source export -a` once.
 Then build the libraries in the toolchain's base image:
@@ -35,6 +35,15 @@ phe component build -b myboard phewebengine_netsurf
 
 For an ARM board, that's `phe component build -b myboard -arch arm phewebengine_netsurf_arm`. The pdk's `package.yml` does
 all of this on every release (`.github/workflows/release.yml`), and `recipes/sis.sh` makes the SIS.
+
+## Two packages for ARM
+
+| package | for | TLS library |
+|---|---|---|
+| `netsurf-symbian-arm.sis` | Phorepoc OS on 32-bit ARM phones | OpenSSL 3.5 |
+| `netsurf-symbian-legacy-arm.sis` | older Symbian phones (Symbian^3 and its updates) | mbedTLS 3.6 |
+
+Older phones have little memory, and OpenSSL makes the engine almost a megabyte larger, so their package keeps mbedTLS. `recipes/prebuild.sh` builds both on ARM (`NS_TLS=mbedtls` in `recipes/env.sh` is the second one), and the component is `phewebengine_netsurf_legacy`. Both have the same package UID, so installing one replaces the other. The engine for older phones checks certificates against the list in its package and does not hand the certificates of a page to the browser.
 
 ## What's in here
 

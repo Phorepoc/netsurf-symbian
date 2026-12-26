@@ -29,7 +29,9 @@ Not part of this repository, fetched and built at build time (sources.lock), eac
 - Expat 2.6.4 (libdom's XML parser, for SVG): MIT (expat-MIT.txt)
 - FreeType 2.13.3: the FreeType License (FreeType-FTL.txt), used under its terms
 - OpenSSL 3.5 (Apache-2.0): the tls repository's, built from its pinned release (OpenSSL-Apache-2.0.txt), linked under
-  NetSurf's exception for OpenSSL
+  NetSurf's exception for OpenSSL; not in the package for older phones (netsurf-symbian-legacy-arm.sis)
+- mbedTLS 3.6 (Apache-2.0 option): only in the package for older phones; the tls repository's, built from its pinned release
+  (mbedTLS-Apache-2.0.txt)
 - the CA bundle (Mozilla's roots as curl publishes them, MPL-2.0 data; MPL-2.0.txt) is the tls repository's
   (recipes/fetch_cacert.sh); the engine SIS carries a copy as \resource\phenetsurf\ca-bundle.crt, as data, not linked into code.
 

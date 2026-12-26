@@ -60,11 +60,13 @@ extern bool fb_font_init(void);
 
 #include <phorepoc/phewebengine.h>
 
+#ifndef PHE_NS_MBEDTLS          /* (the package for older phones has curl on mbedTLS, everything else OpenSSL) */
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
 #include <openssl/x509v3.h>
 #include "trust_symbian.h"
+#endif
 
 #define MAXV 8
 #define RESDIR "/resource/phenetsurf/"
@@ -663,7 +665,9 @@ static int find_resources(void)
 /* phewebengine_netsurf.cpp: finds or starts a connection and keeps it up */
 extern int phns_hold_connection(const char *iap, int start, volatile int *quit, char *name, int cap);
 extern void ram_register_surface(void);      /* libnsfb: only a constructor references it, so the archive member needs a real reference */
+#ifndef PHE_NS_MBEDTLS
 int phorepoc_openssl_seed_init(void);          /* the tls repository, os/src/openssl/seed_symbian.cpp: 1 = registered */
+#endif
 
 /* The network for Open C's sockets (engine thread). start = 0: only a connection that is up already. Called again before every
  * page from the network, so one that was not there at the start of the browser, or went down since, is made then.
@@ -723,8 +727,10 @@ static int ns_start(void)
 	msgs = filepath_find(respaths, "Messages");
 	if (messages_add_from_file(msgs) != NSERROR_OK) trace("ns: messages failed", NULL);
 	free(msgs);
+#ifndef PHE_NS_MBEDTLS
 	/* OpenSSL is built without an entropy source of its own: the kernel's random numbers, before curl's first handshake */
 	if (!phorepoc_openssl_seed_init()) { trace("ns: no seed source for OpenSSL", NULL); return -1; }
+#endif
 	if (netsurf_init(NULL) != NSERROR_OK) { trace("ns: netsurf_init failed", NULL); return -1; }
 	nsoption_set_bool(core_select_menu, true);
 	if (!fb_font_init()) { trace("ns: fonts failed", NULL); return -1; }
@@ -1125,6 +1131,10 @@ static int e_get_certificate(PheView v, int index, unsigned char *der, int cap, 
 	return len;
 }
 
+#ifdef PHE_NS_MBEDTLS
+/* older phones: the authorities are the package's list, their certificate manager has no say over it */
+int phns_trust_changed(void) { return 0; }
+#else
 /* ---- the certificate authorities ----------------------------------------------------------------------------------------
  * The system's own list (\resource\ssl\ca-bundle.crt, C: before Z:), else the one that came with this package, both with the
  * changes the user made under Control Panel > Certificates (trust_symbian.h). Engine thread only, like curl. */
@@ -1203,6 +1213,7 @@ int phns_trust_changed(void)
 	if (trust_store && phorepoc_trust_serial() != trust_serial) trust_flips = 1;
 	return trust_flips;
 }
+#endif
 
 static const PheWebEngineApi api = {
 	sizeof(PheWebEngineApi), PHE_WEBENGINE_VERSION, "NetSurf", "3.11", PHE_CAP_SCRIPT | PHE_CAP_TLS13 | PHE_CAP_ZOOM | PHE_CAP_DOWNLOAD | PHE_CAP_REFLOW, MAXV,
