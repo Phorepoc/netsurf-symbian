@@ -1,0 +1,185 @@
+--- a/netsurf/content/fetchers/curl.c
++++ b/netsurf/content/fetchers/curl.c
+@@ -104,6 +104,7 @@
+ #ifdef WITH_OPENSSL
+ 
+ #include <openssl/ssl.h>
++#include <openssl/err.h>
+ #include <openssl/x509v3.h>
+ 
+ #else /* WITH_OPENSSL */
+@@ -561,6 +562,9 @@
+ #include <sys/socket.h>
+ #include <unistd.h>
+ int phns_tls_live, phns_tls_sessions;
++/* the certificate authorities (the front end) */
++int phns_trust_apply(void *ssl_ctx);
++int phns_trust_changed(void);
+ 
+ static curl_socket_t fetch_curl_opensocket(void *clientp, curlsocktype purpose, struct curl_sockaddr *a)
+ {
+@@ -629,6 +633,10 @@
+ 
+ 		case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT:
+ 			/* fallthrough */
++		case X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT_LOCALLY:
++			/* fallthrough */
++		case X509_V_ERR_UNABLE_TO_VERIFY_LEAF_SIGNATURE:
++			/* fallthrough */
+ 		case X509_V_ERR_UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY:
+ 			chain.certs[depth].err = SSL_CERT_ERR_BAD_ISSUER;
+ 			break;
+@@ -668,6 +676,8 @@
+ 			break;
+ 
+ 		case X509_V_ERR_HOSTNAME_MISMATCH:
++			/* fallthrough */
++		case X509_V_ERR_IP_ADDRESS_MISMATCH:
+ 			chain.certs[depth].err = SSL_CERT_ERR_HOSTNAME_MISMATCH;
+ 			break;
+ 
+@@ -794,9 +804,30 @@
+ 	vparam = X509_STORE_CTX_get0_param(x509_ctx);
+ 	X509_VERIFY_PARAM_set_hostflags(vparam, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+ 
+-	ok = X509_VERIFY_PARAM_set1_host(vparam,
+-					 lwc_string_data(f->host),
+-					 lwc_string_length(f->host));
++	/* an address is no name: it is looked for among the certificate's
++	 * addresses (an IPv6 one stands in brackets in the URL) */
++	{
++		char addr[64];
++		size_t len = lwc_string_length(f->host);
++		const char *host = lwc_string_data(f->host);
++
++		if (len > 2 && host[0] == '[' && host[len - 1] == ']') {
++			host++;
++			len -= 2;
++		}
++		ok = 0;
++		if (len < sizeof(addr)) {
++			memcpy(addr, host, len);
++			addr[len] = 0;
++			ok = X509_VERIFY_PARAM_set1_ip_asc(vparam, addr);
++			ERR_clear_error();
++		}
++	}
++	if (!ok) {
++		ok = X509_VERIFY_PARAM_set1_host(vparam,
++						 lwc_string_data(f->host),
++						 lwc_string_length(f->host));
++	}
+ 
+ 	/* Store fetch struct in context for verify callback */
+ 	if (ok) {
+@@ -832,6 +863,12 @@
+ 
+ 	phns_tls_sessions++;
+ 
++	/* the authorities of the system with the changes of its user; without
++	 * them nothing can be verified */
++	if (!phns_trust_apply(sslctx)) {
++		return CURLE_SSL_CACERT_BADFILE;
++	}
++
+ 	/* set verify callback for each certificate in chain */
+ 	SSL_CTX_set_verify(sslctx, SSL_VERIFY_PEER, fetch_curl_verify_callback);
+ 
+@@ -875,6 +912,24 @@
+ 
+ 	chain = hashmap_lookup(curl_fetch_ssl_hashmap, f->url);
+ 
++#ifdef WITH_OPENSSL
++	if (chain != NULL && chain->protocol[0] == 0) {
++		struct curl_tlssessioninfo *tls = NULL;
++
++		if (curl_easy_getinfo(f->curl_handle, CURLINFO_TLS_SSL_PTR,
++				      &tls) == CURLE_OK &&
++		    tls != NULL && tls->backend == CURLSSLBACKEND_OPENSSL &&
++		    tls->internals != NULL) {
++			const SSL *ssl = tls->internals;
++
++			snprintf(chain->protocol, sizeof(chain->protocol),
++				 "%s", SSL_get_version(ssl));
++			snprintf(chain->cipher, sizeof(chain->cipher),
++				 "%s", SSL_get_cipher_name(ssl));
++		}
++	}
++#endif
++
+ 	if (chain != NULL) {
+ 		msg.type = FETCH_CERTS;
+ 		msg.data.chain = chain;
+@@ -1261,7 +1316,9 @@
+ 	}
+ 
+ 	/* Force-enable SSL session ID caching, as some distros are odd. */
+-	SETOPT(CURLOPT_SSL_SESSIONID_CACHE, 1L);
++	/* (not once the user changed the trusted authorities: a resumed
++	 * session is not verified again) */
++	SETOPT(CURLOPT_SSL_SESSIONID_CACHE, phns_trust_changed() ? 0L : 1L);
+ 
+ 	if (urldb_get_cert_permissions(f->url)) {
+ 		/* Disable certificate verification */
+@@ -2099,7 +2156,8 @@
+ 		      nsoption_charp(ca_bundle));
+ 		SETOPT(CURLOPT_OPENSOCKETFUNCTION, fetch_curl_opensocket);
+ 		SETOPT(CURLOPT_CLOSESOCKETFUNCTION, fetch_curl_closesocket);
+-		SETOPT(CURLOPT_CAINFO, nsoption_charp(ca_bundle));
++		/* (the authorities come from fetch_curl_sslctxfun) */
++		SETOPT(CURLOPT_CAINFO, NULL);
+ 	}
+ 	if (nsoption_charp(ca_path) && strcmp(nsoption_charp(ca_path), "")) {
+ 		NSLOG(netsurf, INFO, "ca_path: '%s'", nsoption_charp(ca_path));
+--- a/netsurf/desktop/browser_window.c
++++ b/netsurf/desktop/browser_window.c
+@@ -4741,6 +4741,13 @@
+ {
+ 	assert(bw != NULL);
+ 
++	/* the page that asks about a bad certificate is an internal one: the
++	 * chain in question is still that of the load it interrupted */
++	if (bw->internal_nav && bw->loading_cert_chain != NULL) {
++		*chain = bw->loading_cert_chain;
++		return NSERROR_OK;
++	}
++
+ 	if (bw->current_cert_chain == NULL) {
+ 		return NSERROR_NOT_FOUND;
+ 	}
+--- a/netsurf/include/netsurf/ssl_certs.h
++++ b/netsurf/include/netsurf/ssl_certs.h
+@@ -77,6 +77,13 @@
+ 		 */
+ 		size_t der_length;
+ 	} certs[MAX_CERT_DEPTH];
++
++	/**
++	 * the connection the chain came with: TLS version and cipher,
++	 * empty when not known (a page from the disk cache)
++	 */
++	char protocol[16];
++	char cipher[64];
+ };
+ 
+ /**
+--- a/netsurf/utils/ssl_certs.c
++++ b/netsurf/utils/ssl_certs.c
+@@ -72,6 +72,8 @@
+ 	}
+ 
+ 	dst->depth = src->depth;
++	memcpy(dst->protocol, src->protocol, sizeof(dst->protocol));
++	memcpy(dst->cipher, src->cipher, sizeof(dst->cipher));
+ 
+ 	for (depth = 0; depth < src->depth; depth++) {
+ 		dst->certs[depth].err = src->certs[depth].err;
+@@ -108,6 +110,8 @@
+ 	if (res != NSERROR_OK) {
+ 		return res;
+ 	}
++	memcpy(dst->protocol, src->protocol, sizeof(dst->protocol));
++	memcpy(dst->cipher, src->cipher, sizeof(dst->cipher));
+ 
+ 	for (depth = 0; depth < src->depth; depth++) {
+ 		dst->certs[depth].err = src->certs[depth].err;

@@ -47,6 +47,8 @@ all of this on every release (`.github/workflows/release.yml`), and `recipes/sis
 - `recipes/` downloads and builds NetSurf and the libraries it needs: curl, libpng, libjpeg, libwebp, Expat, FreeType and QuickJS-ng.
 - `registry/` has the component entries the pdk builds.
 
+The engine trusts the authorities of the system it runs on, with the changes the user made in the Control Panel (`trust_symbian.cpp` of the tls repository). The CA bundle in the package is for systems without a list of their own.
+
 ## License
 
 This repository is under NetSurf's licence (GPL-2.0-only), as port work on NetSurf; the engine links into one DLL. The other libraries keep their own licenses, which `NOTICE` lists.

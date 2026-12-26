@@ -20,6 +20,7 @@ EPOCALLOWDLLDATA
 OS_LAYER_SYSTEMINCLUDE_SYMBIAN
 OS_LAYER_LIBC_SYSTEMINCLUDE
 USERINCLUDE		..
+USERINCLUDE		../../openssl
 
 SOURCEPATH		..
 SOURCE			phengine_ns.c
@@ -27,6 +28,7 @@ SOURCE			phewebengine_netsurf.cpp
 // OpenSSL's entropy source on the kernel's random numbers, from the tls repository
 SOURCEPATH		../../openssl
 SOURCE			seed_symbian.cpp
+SOURCE			trust_symbian.cpp
 
 SOURCEPATH		..
 START RESOURCE	phewebengine_netsurf.rss

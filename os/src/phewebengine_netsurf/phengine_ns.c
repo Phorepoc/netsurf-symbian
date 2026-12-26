@@ -35,6 +35,7 @@
 #include "utils/messages.h"
 #include "utils/nsurl.h"
 #include "netsurf/browser_window.h"
+#include "netsurf/ssl_certs.h"
 #include "netsurf/keypress.h"
 #include "netsurf/mouse.h"
 #include "desktop/browser_history.h"
@@ -59,6 +60,12 @@ extern bool fb_font_init(void);
 
 #include <phorepoc/phewebengine.h>
 
+#include <openssl/ssl.h>
+#include <openssl/err.h>
+#include <openssl/pem.h>
+#include <openssl/x509v3.h>
+#include "trust_symbian.h"
+
 #define MAXV 8
 #define RESDIR "/resource/phenetsurf/"
 #define LOGFILE "C:\\data\\phenetsurf.log"
@@ -82,6 +89,7 @@ struct gui_window {
 	char url[1024], title[256], status[256], err[128];
 	char dl_url[1024], dl_name[256], dl_mime[96];   /* the download last announced (PHE_EV_DOWNLOAD) */
 	char fval[1024];                               /* PHE_STR_FOCUS_VALUE: the focused text field (never a password) */
+	struct cert_chain *chain;                      /* the certificates of the page (get_certificate), a copy; NULL = none */
 };
 
 static struct gui_window views[MAXV];
@@ -287,6 +295,17 @@ static int page_security(struct gui_window *gw)
 	default: return PHE_SEC_NONE;
 	}
 }
+/* keep the certificates of the document for the frontend's thread */
+static void keep_chain(struct gui_window *gw, int sec)
+{
+	struct cert_chain *now, *copy = NULL, *old;
+	if (sec != PHE_SEC_NONE && gw->bw && browser_window_get_ssl_chain(gw->bw, &now) == NSERROR_OK)
+		cert_chain_dup(now, &copy);
+	pthread_mutex_lock(&mu);
+	old = gw->chain; gw->chain = copy;
+	pthread_mutex_unlock(&mu);
+	cert_chain_free(old);
+}
 /* the level may fall without a new address: a secure page loaded something over an insecure connection */
 static void check_security(struct gui_window *gw)
 {
@@ -296,6 +315,7 @@ static void check_security(struct gui_window *gw)
 	changed = !gw->new_content && gw->sec != sec;
 	if (changed) gw->sec = sec;
 	pthread_mutex_unlock(&mu);
+	if (!gw->new_content) keep_chain(gw, sec);
 	if (changed) post(gw, PHE_EV_SECURITY, 0, sec);
 }
 static nserror gw_event(struct gui_window *gw, enum gui_window_event ev)
@@ -366,6 +386,7 @@ static nserror gw_set_url(struct gui_window *gw, struct nsurl *url)
 	gw->fowner = NULL;                                 /* a new document: no field has the focus */
 	gw->title[0] = 0;
 	pthread_mutex_unlock(&mu);
+	keep_chain(gw, sec);
 	refresh_state(gw);
 	/* NetSurf also sets the URL when a navigation starts and on each redirect (the address bar's text): only the URL of the
 	 * new document is the commit -- before, COMMIT came 0 ms after START, with the old page still showing */
@@ -743,6 +764,7 @@ static void do_cmd(struct cmd *k)
 	case C_DESTROY:
 		if (g->bw) { struct browser_window *bw = g->bw; g->bw = NULL; browser_window_destroy(bw); }
 		pthread_mutex_lock(&pixmu); if (g->nsfb) { nsfb_free(g->nsfb); g->nsfb = NULL; } pthread_mutex_unlock(&pixmu);
+		keep_chain(g, PHE_SEC_NONE);
 		pthread_mutex_lock(&mu); g->used = 0; pthread_mutex_unlock(&mu);
 		break;
 	case C_RESIZE:
@@ -1053,6 +1075,135 @@ static void e_download_accept(PheView v, unsigned id, const unsigned short *path
 }
 static void e_download_cancel(PheView v, unsigned id) { enqueue(C_DL_CANCEL, v, (int)id, 0, 0, NULL); }
 
+/* the page's connection and certificates (the padlock's details) */
+static int e_get_connection(PheView v, PheConnection *o)
+{
+	struct gui_window *g;
+	int r = -1;
+	if (o->size < sizeof *o) return -1;
+	pthread_mutex_lock(&mu);
+	g = find(v);
+	if (g) {
+		o->security = g->sec; o->cert_count = 0; o->protocol[0] = o->cipher[0] = 0;
+		if (g->chain) {
+			o->cert_count = (int)g->chain->depth;
+			snprintf(o->protocol, sizeof o->protocol, "%s", g->chain->protocol);
+			snprintf(o->cipher, sizeof o->cipher, "%s", g->chain->cipher);
+		}
+		r = 0;
+	}
+	pthread_mutex_unlock(&mu);
+	return r;
+}
+static int cert_error(ssl_cert_err e)
+{
+	switch (e) {
+	case SSL_CERT_ERR_OK: return PHE_CERT_OK;
+	case SSL_CERT_ERR_BAD_ISSUER: return PHE_CERT_NO_ISSUER;
+	case SSL_CERT_ERR_BAD_SIG: return PHE_CERT_SIGNATURE;
+	case SSL_CERT_ERR_TOO_YOUNG: return PHE_CERT_NOT_YET_VALID;
+	case SSL_CERT_ERR_TOO_OLD: return PHE_CERT_EXPIRED;
+	case SSL_CERT_ERR_SELF_SIGNED:
+	case SSL_CERT_ERR_CHAIN_SELF_SIGNED: return PHE_CERT_SELF_SIGNED;
+	case SSL_CERT_ERR_REVOKED: return PHE_CERT_REVOKED;
+	case SSL_CERT_ERR_HOSTNAME_MISMATCH: return PHE_CERT_WRONG_HOST;
+	default: return PHE_CERT_UNKNOWN;
+	}
+}
+static int e_get_certificate(PheView v, int index, unsigned char *der, int cap, int *error)
+{
+	struct gui_window *g;
+	int len = 0;
+	pthread_mutex_lock(&mu);
+	g = find(v);
+	if (g && g->chain && index >= 0 && (size_t)index < g->chain->depth && g->chain->certs[index].der) {
+		len = (int)g->chain->certs[index].der_length;
+		if (error) *error = cert_error(g->chain->certs[index].err);
+		if (len <= cap) memcpy(der, g->chain->certs[index].der, (size_t)len);
+	}
+	pthread_mutex_unlock(&mu);
+	return len;
+}
+
+/* ---- the certificate authorities ----------------------------------------------------------------------------------------
+ * The system's own list (\resource\ssl\ca-bundle.crt, C: before Z:), else the one that came with this package, both with the
+ * changes the user made under Control Panel > Certificates (trust_symbian.h). Engine thread only, like curl. */
+static X509_STORE *trust_store;
+static int trust_serial, trust_flips;
+
+static char *read_bundle(int *len)
+{
+	char path[] = "c:/resource/ssl/ca-bundle.crt";
+	const char *own = nsoption_charp(ca_bundle);
+	char *text = NULL;
+	FILE *f = NULL;
+	char d;
+	for (d = 'c'; d <= 'z' && !f; d++) { path[0] = d; f = fopen(path, "rb"); }
+	if (!f && own) f = fopen(own, "rb");
+	if (!f) return NULL;
+	if (fseek(f, 0, SEEK_END) == 0 && (*len = (int)ftell(f)) > 0 && fseek(f, 0, SEEK_SET) == 0 && (text = malloc((size_t)*len)) != NULL &&
+	    fread(text, 1, (size_t)*len, f) != (size_t)*len) { free(text); text = NULL; }
+	fclose(f);
+	return text;
+}
+
+static X509_STORE *make_store(const unsigned char *changes, int clen)
+{
+	int len = 0, count = 0, added = 0, pos = 0, dlen = 0;
+	char *text = read_bundle(&len);
+	BIO *in = text ? BIO_new_mem_buf(text, len) : NULL;
+	X509_STORE *st = in ? X509_STORE_new() : NULL;
+	const unsigned char *der;
+	X509 *c;
+	while (st && (c = PEM_read_bio_X509(in, NULL, NULL, NULL)) != NULL) {
+		unsigned char hash[EVP_MAX_MD_SIZE];
+		/* (a certificate whose hash cannot be taken may be a switched off one: left out) */
+		if ((clen == 0 || (X509_digest(c, EVP_sha1(), hash, NULL) && !phorepoc_trust_is_off(changes, clen, hash))) &&
+		    X509_STORE_add_cert(st, c)) count++;
+		X509_free(c);
+	}
+	while (st && clen > 0 && (der = phorepoc_trust_next(changes, clen, &pos, &dlen)) != NULL) {
+		c = d2i_X509(NULL, &der, dlen);
+		if (c && X509_STORE_add_cert(st, c)) added++;
+		X509_free(c);
+	}
+	if (added) X509_STORE_set_flags(st, X509_V_FLAG_PARTIAL_CHAIN);   /* the user may trust an authority below a root */
+	ERR_clear_error();                                 /* the end of the file is an "error" to the PEM reader */
+	BIO_free(in); free(text);
+	if (st && count + added == 0) { X509_STORE_free(st); st = NULL; }
+	if (st) { char b[80]; snprintf(b, sizeof b, "%d of the system, %d of the user", count, added); trace("ns: certificate authorities:", b); }
+	return st;
+}
+
+/* called by the curl fetcher for each new TLS connection: 1 = the context has the authorities */
+int phns_trust_apply(void *ctx)
+{
+	int serial = phorepoc_trust_serial();
+	if (!trust_store || serial != trust_serial) {
+		unsigned char *changes = NULL;
+		int len = 0;
+		X509_STORE *fresh;
+		if ((serial & 1) && phorepoc_trust_changes(&changes, &len, &serial) != 0) {
+			trace("ns: the user's certificate settings could not be read", NULL);
+			return 0;
+		}
+		fresh = make_store(changes, len);
+		free(changes);
+		if (!fresh) { trace("ns: no certificate authorities", NULL); return 0; }
+		if (trust_store) trust_flips = 1;
+		X509_STORE_free(trust_store);              /* (the connections that use it hold it) */
+		trust_store = fresh; trust_serial = serial;
+	}
+	SSL_CTX_set1_cert_store(ctx, trust_store);
+	return 1;
+}
+/* 1 once the authorities changed while the browser ran */
+int phns_trust_changed(void)
+{
+	if (trust_store && phorepoc_trust_serial() != trust_serial) trust_flips = 1;
+	return trust_flips;
+}
+
 static const PheWebEngineApi api = {
 	sizeof(PheWebEngineApi), PHE_WEBENGINE_VERSION, "NetSurf", "3.11", PHE_CAP_SCRIPT | PHE_CAP_TLS13 | PHE_CAP_ZOOM | PHE_CAP_DOWNLOAD | PHE_CAP_REFLOW, MAXV,
 	e_init, e_shutdown, e_set_ua, e_set_iap, e_memory_pressure,
@@ -1061,7 +1212,7 @@ static const PheWebEngineApi api = {
 	e_scroll, e_zoom, e_pointer, e_key, e_text, e_setting,
 	e_lock_pixels, e_unlock_pixels, NULL,
 	NULL, NULL, NULL, e_download_accept, e_download_cancel, e_clear_data,
-	e_set_field
+	e_set_field, e_get_connection, e_get_certificate
 };
 
 const PheWebEngineApi *PheNetSurfGetApi(unsigned wanted)
