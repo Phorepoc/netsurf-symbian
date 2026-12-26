@@ -5,7 +5,7 @@
 # build.sh -- the whole engine for one architecture (ARCH=x32 default, arm, arm64 or x64): fetch the pinned sources, build curl, libpng,
 # libjpeg, FreeType and QuickJS-ng, then NetSurf and its libraries, and stage the archives and resources the registry entries
 # link and install. Inside the toolchain container (ghcr.io/phorepoc/base) with PHOREPOC_PDK / PHOREPOC_BUILD set (see
-# README.md), after the tls repository's mbedTLS archive for the same ARCH (recipes/prebuild.sh does both). Each library
+# README.md), after the tls repository's OpenSSL archives for the same ARCH (recipes/prebuild.sh does both). Each library
 # is rebuilt from its pinned source every time; delete $PHOREPOC_BUILD/netsurf-symbian-work to start from scratch.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

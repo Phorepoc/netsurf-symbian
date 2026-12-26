@@ -5,7 +5,7 @@
 /* curl_config.h -- libcurl's build configuration for Symbian's
  * Open C / P.I.P.S. libc on the Phorepoc OS (x32 and ARM) -- what curl's configure would have found. curl ships
  * hand-written configs for platforms without configure (lib/config-plan9.h, -riscos.h ...); this is the same for
- * Open C. First step: plain HTTP for NetSurf's fetcher (no TLS yet: https comes with mbedTLS), synchronous DNS
+ * Open C. First step: plain HTTP for NetSurf's fetcher (https comes with OpenSSL, build_deps.sh), synchronous DNS
  * (getaddrinfo), every other protocol off.
  *
  * Facts from the Open C headers (.epoc32/include/stdapis): no poll.h (select only), no netinet/tcp.h, no libgen.h,

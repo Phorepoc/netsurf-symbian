@@ -5,7 +5,7 @@
 #   PHOREPOC_PDK     the pdk checkout (tools/openc_cflags.py)
 #   PHOREPOC_BUILD   all generated files (default: ../core/build)
 #   PHOREPOC_ARCH or ARCH   x32 (default), arm, or the 64-bit (LP64) arm64 / x64
-# Prerequisite: the tls repository's mbedTLS archive for the same architecture (prebuild.sh builds it).
+# Prerequisite: the tls repository's OpenSSL archives for the same architecture (prebuild.sh builds them).
 #
 #   OUT   what the registry entries link and stage: $PHOREPOC_BUILD/thirdparty/{x86,arm,arm64,x64}/netsurf/{lib,include,res}
 #   SRC   the patched NetSurf tree of this architecture
@@ -28,7 +28,10 @@ DL=$NS_WORK/dl
 V=$NS_WORK/$ARCH
 SRC=$V/netsurf-all
 OUT=$PHOREPOC_BUILD/thirdparty/$TP/netsurf
-TLS_LIB=$PHOREPOC_BUILD/thirdparty/$TP/lib      # libmbedtls.a (the tls repository)
+TLS_LIB=$PHOREPOC_BUILD/thirdparty/$TP/lib      # libssl.a, libcrypto.a (the tls repository)
+# OpenSSL 3's headers (one directory for x32 and arm, one for each 64-bit architecture); they go first on every line, Open C
+# has headers of OpenSSL 0.9.8 under the same names
+case "$ARCH" in arm64|x64) OPENSSL_INC=$PHOREPOC_BUILD/thirdparty/include/openssl3-$ARCH ;; *) OPENSSL_INC=$PHOREPOC_BUILD/thirdparty/include/openssl3 ;; esac
 mkdir -p "$DL" "$V" "$OUT/lib" "$OUT/logs"
 
 # fetch_verified URL SHA256 OUTFILE -- download unless OUTFILE already has that hash; fail on a mismatch
@@ -57,6 +60,10 @@ openc_flags() {
     XF=()
     for f in "${flags[@]}"; do [ "$f" = "-w" ] || XF+=("$f"); done
     XF+=(-Werror=implicit-function-declaration -Werror=implicit-int -Wno-attributes -fmax-errors=5)
+    # Symbian's heap aligns its cells to 8 bytes. On x86-64 the C ABI says 16, and the compiler stores 16 bytes at once with
+    # instructions that fault on any other address: in memory it knows to come from malloc, and in structures marked
+    # "aligned" (libcss's css_rule, _ALIGNED in NetSurf's build system: closing a page's style sheet ended the browser).
+    XF+=(-fno-builtin-malloc -fno-builtin-calloc -fno-builtin-realloc -U_ALIGNED -D_ALIGNED=)
 }
 # compile_all NAME SRCDIR -- compile the sources listed on stdin (relative to SRCDIR) with the flags in the file $OD/.flags,
 # in parallel; archive them as $OUT/lib/NAME.a. Per-file logs in $OUT/logs/NAME/.

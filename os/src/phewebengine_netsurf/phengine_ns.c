@@ -4,7 +4,7 @@
 
 /* phengine_ns.c -- the NetSurf web-engine plug-in core for the Phorepoc browser frontend (phebrowser).
  *
- * Implements phorepoc/phewebengine.h's PheWebEngineApi over NetSurf's core (the QuickJS-enabled tree): NetSurf content/layout/fetch (curl + mbedTLS) render
+ * Implements phorepoc/phewebengine.h's PheWebEngineApi over NetSurf's core (the QuickJS-enabled tree): NetSurf content/layout/fetch (curl + OpenSSL) render
  * through libnsfb's "ram" surface (the framebuffer frontend's plotters + FreeType font handler) into a per-view bitmap the frontend
  * blits. NetSurf runs on ONE engine thread (a pthread); the seam calls (UI thread) only queue commands / read cached state.
  *
@@ -271,10 +271,38 @@ static nserror gw_set_scroll(struct gui_window *gw, const struct rect *r)
 	gw->sx = r->x0; gw->sy = r->y0; clamp_scroll(gw); gw->dirty = 1; return NSERROR_OK;
 }
 static nserror gw_get_dimensions(struct gui_window *gw, int *w, int *h) { *w = gw->w; *h = gw->h; return NSERROR_OK; }
+/* the security level of the document a view shows. The address alone does not tell: the page that warns of a bad certificate
+ * stands under the site's https address */
+static int page_security(struct gui_window *gw)
+{
+	struct hlcache_handle *c;
+	if (!gw->bw) return PHE_SEC_NONE;
+	switch (browser_window_get_page_info_state(gw->bw)) {
+	case PAGE_STATE_SECURE: return PHE_SEC_SECURE;
+	case PAGE_STATE_SECURE_ISSUES: return PHE_SEC_MIXED;
+	case PAGE_STATE_SECURE_OVERRIDE: return PHE_SEC_BROKEN;      /* the user went on in spite of the warning */
+	case PAGE_STATE_INTERNAL:
+		c = browser_window_get_content(gw->bw);
+		return c && strncmp(nsurl_access(hlcache_handle_get_url(c)), "about:query/ssl", 15) == 0 ? PHE_SEC_BROKEN : PHE_SEC_NONE;
+	default: return PHE_SEC_NONE;
+	}
+}
+/* the level may fall without a new address: a secure page loaded something over an insecure connection */
+static void check_security(struct gui_window *gw)
+{
+	const int sec = page_security(gw);
+	int changed;
+	pthread_mutex_lock(&mu);
+	changed = !gw->new_content && gw->sec != sec;
+	if (changed) gw->sec = sec;
+	pthread_mutex_unlock(&mu);
+	if (changed) post(gw, PHE_EV_SECURITY, 0, sec);
+}
 static nserror gw_event(struct gui_window *gw, enum gui_window_event ev)
 {
 	switch (ev) {
 	case GW_EVENT_UPDATE_EXTENT: update_extent(gw); break;
+	case GW_EVENT_PAGE_INFO_CHANGE: check_security(gw); break;
 	case GW_EVENT_REMOVE_CARET:
 		if (gw->focus) { gw->focus = 0; post(gw, PHE_EV_FOCUS, 0, 0); }   /* fowner stays: NetSurf removes the caret after each press */
 		break;
@@ -290,7 +318,7 @@ static nserror gw_event(struct gui_window *gw, enum gui_window_event ev)
 		post(gw, PHE_EV_PROGRESS, 10, 0);
 		}
 		break;
-	case GW_EVENT_STOP_THROBBER:
+	case GW_EVENT_STOP_THROBBER: check_security(gw);
 		{
 		int was;
 		update_extent(gw);
@@ -331,9 +359,10 @@ static void gw_set_title(struct gui_window *gw, const char *t)
 static nserror gw_set_url(struct gui_window *gw, struct nsurl *url)
 {
 	const char *s = nsurl_access(url);
+	const int sec = gw->new_content ? page_security(gw) : PHE_SEC_NONE;      /* (a navigation that has only begun is not secure yet) */
 	pthread_mutex_lock(&mu);
 	strncpy(gw->url, s, sizeof gw->url - 1); gw->url[sizeof gw->url - 1] = 0;
-	gw->sec = (strncmp(s, "https:", 6) == 0) ? PHE_SEC_SECURE : PHE_SEC_NONE;
+	gw->sec = sec;
 	gw->fowner = NULL;                                 /* a new document: no field has the focus */
 	gw->title[0] = 0;
 	pthread_mutex_unlock(&mu);
@@ -610,16 +639,47 @@ static int find_resources(void)
 	return -1;
 }
 
-extern int phns_hold_connection(const char *iap);   /* phewebengine_netsurf.cpp: keeps the access point up */
+/* phewebengine_netsurf.cpp: finds or starts a connection and keeps it up */
+extern int phns_hold_connection(const char *iap, int start, volatile int *quit, char *name, int cap);
 extern void ram_register_surface(void);      /* libnsfb: only a constructor references it, so the archive member needs a real reference */
+int phorepoc_openssl_seed_init(void);          /* the tls repository, os/src/openssl/seed_symbian.cpp: 1 = registered */
+
+/* The network for Open C's sockets (engine thread). start = 0: only a connection that is up already. Called again before every
+ * page from the network, so one that was not there at the start of the browser, or went down since, is made then.
+ * Without a connection the sockets are switched off: the first one (curl's IPv6 probe in fetcher_init) would start an unnamed
+ * connection and wait for it forever; switched off, they fail at once and a page load reports no network. */
+static void net_up(int start)
+{
+	struct ifreq ifr;
+	char want[sizeof iapname] = "";
+	int r;
+	if (iapname[0])
+		strcpy(want, iapname);                      /* the browser's setting */
+	else {
+		FILE *f = fopen("C:\\data\\netsurf_iap.txt", "r");      /* a test's */
+		if (f) {
+			if (!fgets(want, sizeof want, f)) want[0] = 0;
+			fclose(f);
+			want[strcspn(want, "\r\n")] = 0;
+		}
+	}
+	memset(&ifr, 0, sizeof ifr);
+	r = phns_hold_connection(want, start, &quitting, ifr.ifr_name, sizeof ifr.ifr_name);
+	if (r > 0) {
+		trace("ns: network", ifr.ifr_name);
+		setdefaultif(&ifr);
+	} else if (r < 0) {
+		trace("ns: no network", NULL);
+		unsetdefaultif(0);
+	}
+}
+
 static int ns_start(void)
 {
 	static struct netsurf_table tbl;          /* static: NetSurf keeps the POINTER (guit = &tbl), not a copy -- a local dangled once ns_start returned */
 	char *opts, *msgs;
 	int argc = 1;
 	char *argv[2] = { "phenetsurf", NULL };
-	struct ifreq ifr;
-	FILE *f;
 	memset(&tbl, 0, sizeof tbl);
 	tbl.misc = &misc_table; tbl.window = &window_table; tbl.clipboard = framebuffer_clipboard_table;
 	tbl.fetch = framebuffer_fetch_table; tbl.utf8 = framebuffer_utf8_table; tbl.bitmap = framebuffer_bitmap_table;
@@ -630,23 +690,7 @@ static int ns_start(void)
 	freopen(LOGFILE, "w", stderr);
 	freopen("C:\\data\\phenetsurf.out", "w", stdout);
 	setvbuf(stderr, NULL, _IONBF, 0);
-	f = fopen("C:\\data\\netsurf_iap.txt", "r");
-	memset(&ifr, 0, sizeof ifr);
-	if (iapname[0]) strncpy(ifr.ifr_name, iapname, sizeof ifr.ifr_name - 1);
-	else if (f == NULL || fgets(ifr.ifr_name, sizeof ifr.ifr_name, f) == NULL) strncpy(ifr.ifr_name, "ASUS", sizeof ifr.ifr_name - 1);
-	if (f) fclose(f);
-	ifr.ifr_name[strcspn(ifr.ifr_name, "\r\n")] = 0;
-	trace("ns: setdefaultif", ifr.ifr_name);
-	{
-		const int sr = setdefaultif(&ifr), hr = phns_hold_connection(ifr.ifr_name);
-		if (hr != 0 && (sr != 0 || hr == -1 /* KErrNotFound: no such access point */)) {
-			/* no usable access point and none up: the first socket (curl's IPv6 probe in fetcher_init) started an
-			 * unnamed connection and waited for it forever, so the engine never started. Sockets now fail at once
-			 * and a page load reports no network. */
-			trace("ns: no access point, network off", ifr.ifr_name);
-			unsetdefaultif(0);
-		}
-	}
+	net_up(0);
 	if (netsurf_register(&tbl) != NSERROR_OK) { trace("ns: register failed", NULL); return -1; }
 	respaths = fb_init_resource_path(RESDIR);
 	nslog_init(nslog_stream_configure, &argc, argv);
@@ -658,6 +702,8 @@ static int ns_start(void)
 	msgs = filepath_find(respaths, "Messages");
 	if (messages_add_from_file(msgs) != NSERROR_OK) trace("ns: messages failed", NULL);
 	free(msgs);
+	/* OpenSSL is built without an entropy source of its own: the kernel's random numbers, before curl's first handshake */
+	if (!phorepoc_openssl_seed_init()) { trace("ns: no seed source for OpenSSL", NULL); return -1; }
 	if (netsurf_init(NULL) != NSERROR_OK) { trace("ns: netsurf_init failed", NULL); return -1; }
 	nsoption_set_bool(core_select_menu, true);
 	if (!fb_font_init()) { trace("ns: fonts failed", NULL); return -1; }
@@ -672,6 +718,7 @@ static void do_load(struct gui_window *g, const char *url)
 	nserror e = nsurl_create(url, &u);
 	phns_jslog_count = 0;
 	if (e != NSERROR_OK) { trace("ns: bad url", url); return; }
+	if (strncmp(url, "http", 4) == 0) net_up(1);
 	if (!g->bw) {
 		creating = g;
 		e = browser_window_create(BW_CREATE_HISTORY, u, NULL, NULL, &g->bw);
@@ -710,6 +757,7 @@ static void do_cmd(struct cmd *k)
 	case C_LOAD: if (k->s) do_load(g, k->s); break;
 	case C_CMD:
 		if (!g->bw) break;
+		if (k->a != PHE_CMD_STOP) net_up(1);
 		switch (k->a) {
 		case PHE_CMD_STOP: browser_window_stop(g->bw); break;
 		case PHE_CMD_RELOAD: case PHE_CMD_RELOAD_BYPASS_CACHE: browser_window_reload(g->bw, true); break;
@@ -759,9 +807,8 @@ static void do_cmd(struct cmd *k)
 }
 
 void phns_install_fault_logger(void);
-void phns_heap_tick(int live, int sessions, int keys, int keypool);   /* phewebengine_netsurf.cpp: bounded heap log line */
+void phns_heap_tick(int live, int sessions);   /* phewebengine_netsurf.cpp: bounded heap log line */
 extern int phns_tls_live, phns_tls_sessions;  /* content/fetchers/curl.c (patch 0106) */
-int phns_psa_keys(int *pool);                  /* content/fetchers/curl.c (patch 0106) */
 /* a step of the engine loop that holds the thread for long goes to the log (schedule.c names slow callbacks: patch 0138) */
 static struct timeval slow_start;
 static void slow_t0(void) { gettimeofday(&slow_start, NULL); }
@@ -829,7 +876,7 @@ static void *engine_main(void *arg)
 		}
 		loop_stage = "schedule"; loop_arg = 0;
 		t = schedule_run();
-		{ int pool, keys = phns_psa_keys(&pool); phns_heap_tick(phns_tls_live, phns_tls_sessions, keys, pool); }
+		phns_heap_tick(phns_tls_live, phns_tls_sessions);
 		for (i = 0; i < MAXV; i++)
 			if (views[i].used) {
 				if (views[i].loading) busy = 1;

@@ -23,82 +23,136 @@
 extern "C" const PheWebEngineApi* PheNetSurfGetApi(unsigned aWanted);
 extern "C" void phns_log(const char* aMsg);
 
-// The access point stays up while the engine lives. setdefaultif only names the interface: Open C brings the connection up
+// The connection stays up while the engine lives. setdefaultif only names the interface: Open C brings the connection up
 // for the first socket and the network layer closes it again once its last socket is gone (idle timeout). The next fetch
 // then failed in curl's resolver (CURLE_COULDNT_RESOLVE_HOST) or never connected (CURLE_OPERATION_TIMEDOUT): the first page
 // loaded, every later one did not. Like the WebKit engine, hold an RConnection for the engine thread's lifetime: attach to a
-// connection that is up, else start the named IAP (no dialog). Called on the engine thread (the handles belong to it).
+// connection that is up, else start the wanted access point, else the system's default connection, as every program does.
+// Called on the engine thread (the handles belong to it).
 static RSocketServ gSockServ;
 static RConnection gConn;
 static TBool gConnOpen = EFalse;
 
-static TInt StartIapByName(const TDesC& aName)
+static TUint32 IapByName(const TDesC& aName)
 	{
 	TUint32 iap = 0;
 	CCommsDatabase* db = NULL;
 	TRAPD(r, db = CCommsDatabase::NewL());
 	if (r != KErrNone)
-		return r;
+		return 0;
 	CCommsDbTableView* v = NULL;
 	TRAP(r, v = db->OpenViewMatchingTextLC(TPtrC(IAP), TPtrC(COMMDB_NAME), aName); CleanupStack::Pop(v));
 	if (r == KErrNone)
 		{
 		if (v->GotoFirstRecord() == KErrNone)
-			TRAP(r, v->ReadUintL(TPtrC(COMMDB_ID), iap));
+			TRAP_IGNORE(v->ReadUintL(TPtrC(COMMDB_ID), iap));
 		delete v;
 		}
 	delete db;
-	if (!iap)
-		return KErrNotFound;
-	TCommDbConnPref pref;
-	pref.SetIapId(iap);
-	pref.SetDialogPreference(ECommDbDialogPrefDoNotPrompt);
-	return gConn.Start(pref);
+	return iap;
 	}
 
-extern "C" int phns_hold_connection(const char* aIap)
+// Starts gConn and waits, at most a minute (joining a wireless network takes a while) and not after aQuit was set: the
+// browser that closes waits for the engine thread.
+static TInt StartAndWait(TUint32 aIap, volatile int* aQuit)
 	{
+	RTimer timer;
+	TInt r = timer.CreateLocal();
+	if (r != KErrNone)
+		return r;
+	TCommDbConnPref pref;
+	TRequestStatus st;
+	if (aIap)
+		{
+		pref.SetIapId(aIap);
+		pref.SetDialogPreference(ECommDbDialogPrefDoNotPrompt);
+		gConn.Start(pref, st);
+		}
+	else
+		gConn.Start(st);
+	for (TInt i = 0; i < 240 && !*aQuit; ++i)
+		{
+		TRequestStatus tick;
+		timer.After(tick, 250000);
+		User::WaitForRequest(st, tick);
+		if (st != KRequestPending)
+			{
+			timer.Cancel();
+			User::WaitForRequest(tick);
+			timer.Close();
+			return st.Int();
+			}
+		}
+	timer.Close();
+	gConn.Close();					// ends the request
+	User::WaitForRequest(st);
+	return KErrTimedOut;
+	}
+
+// aIap: the wanted access point ("" = the default connection). aStart 0: only a connection that is up already.
+// 1 = a connection is held from now on, aName[aCap] = the name of its access point; 0 = the held one is still up; negative = none.
+extern "C" int phns_hold_connection(const char* aIap, int aStart, volatile int* aQuit, char* aName, int aCap)
+	{
+	TUint count = 0;
 	if (gConnOpen)
-		return 0;
-	TInt e = gSockServ.Connect();
-	if (e != KErrNone)
-		return e;
-	e = gConn.Open(gSockServ);
-	if (e != KErrNone)
+		{
+		if (gConn.EnumerateConnections(count) == KErrNone && count > 0)
+			return 0;
+		gConn.Close();				// it went down (out of range, switched off)
+		gSockServ.Close();
+		gConnOpen = EFalse;
+		}
+	TInt r = gSockServ.Connect();
+	if (r != KErrNone)
+		return r;
+	r = gConn.Open(gSockServ);
+	if (r != KErrNone)
 		{
 		gSockServ.Close();
-		return e;
+		return r;
 		}
-	TUint count = 0;
-	TInt r = gConn.EnumerateConnections(count);
-	TInt how = 0;
+	const char* how = "none up";
+	r = gConn.EnumerateConnections(count);
 	if (r == KErrNone && count > 0)
 		{
 		TPckgBuf<TConnectionInfo> info;
 		r = gConn.GetConnectionInfo(1, info);
 		if (r == KErrNone)
 			r = gConn.Attach(info, RConnection::EAttachTypeNormal);
-		how = 1;
+		how = "attach";
 		}
-	else
+	else if (aStart)
 		{
 		TBuf<32> name;
 		TPtrC8 n8(reinterpret_cast<const TUint8*>(aIap), User::StringLength(reinterpret_cast<const TUint8*>(aIap)));
 		name.Copy(n8.Left(32));
-		r = StartIapByName(name);
-		how = 2;
+		const TUint32 iap = name.Length() ? IapByName(name) : 0;
+		r = StartAndWait(iap, aQuit);
+		how = iap ? "start" : "start default";
+		}
+	else
+		r = KErrNotReady;
+	TBuf<64> up;
+	if (r == KErrNone)
+		{
+		_LIT(KIapName, "IAP\\Name");
+		r = gConn.GetDesSetting(KIapName, up);
 		}
 	char b[96];
-	sprintf(b, "ns: hold connection (%s, %d up) -> %d", how == 1 ? "attach" : "start", (int)count, r);
+	sprintf(b, "ns: hold connection (%s, %d up) -> %d", how, (int)count, r);
 	phns_log(b);
-	if (r == KErrNone)
-		gConnOpen = ETrue;
-	else
+	if (r != KErrNone)
 		{
-		gConn.Close();
+		if (gConn.SubSessionHandle())
+			gConn.Close();
 		gSockServ.Close();
+		return r;
 		}
-	return r;
+	TPtr8 out(reinterpret_cast<TUint8*>(aName), aCap - 1);
+	out.Copy(up.Left(aCap - 1));
+	aName[out.Length()] = 0;
+	gConnOpen = ETrue;
+	return 1;
 	}
 
 // trace: the serial log (Phorepoc), and C:\data\phenetsurf_trace.txt only when someone created that file (a device has no
@@ -126,7 +180,7 @@ extern "C" void phns_log(const char* aMsg)
 	fs.Close();
 	}
 
-// Heap monitor: the process heap (Open C's malloc is User::Alloc, so NetSurf, curl and mbedTLS all live on it) as bytes
+// Heap monitor: the process heap (Open C's malloc is User::Alloc, so NetSurf, curl and OpenSSL all live on it) as bytes
 // allocated now, the peak, the committed size and the max; phns_heap_alloc() for one-off measurements (the CA chain).
 extern "C" long phns_heap_alloc(void)
 	{
@@ -136,13 +190,10 @@ extern "C" long phns_heap_alloc(void)
 	}
 
 // One line at most every 5 s, and only when the allocated bytes moved by 64 KB or more since the last line (an idle engine
-// logs nothing). aLive = open curl sockets (the page's connections), aHandshakes = TLS sessions set up so far, aKeys = PSA
-// key slots in use (mbedTLS keeps every TLS key in one) of aKeyPool (0 = the store grows on the heap).
-extern "C" void phns_heap_tick(int aLive, int aHandshakes, int aKeys, int aKeyPool)
+// logs nothing). aLive = open curl sockets (the page's connections), aHandshakes = TLS sessions set up so far.
+extern "C" void phns_heap_tick(int aLive, int aHandshakes)
 	{
-	static TInt peak = 0, last = -1, keyPeak = 0;
-	if (aKeys > keyPeak)
-		keyPeak = aKeys;
+	static TInt peak = 0, last = -1;
 	static TUint lastTick = 0;
 	TInt total = 0;
 	User::AllocSize(total);
@@ -153,8 +204,8 @@ extern "C" void phns_heap_tick(int aLive, int aHandshakes, int aKeys, int aKeyPo
 		return;
 	RHeap& h = User::Heap();
 	TBuf8<200> b;
-	b.Format(_L8("ns: heap %d KB (peak %d KB) committed %d KB max %d KB; tls live %d, sessions %d; psa keys %d (peak %d) of %d"),
-		total >> 10, peak >> 10, h.Size() >> 10, h.MaxLength() >> 10, aLive, aHandshakes, aKeys, keyPeak, aKeyPool);
+	b.Format(_L8("ns: heap %d KB (peak %d KB) committed %d KB max %d KB; tls live %d, sessions %d"),
+		total >> 10, peak >> 10, h.Size() >> 10, h.MaxLength() >> 10, aLive, aHandshakes);
 	b.Append(TChar(0));
 	phns_log(reinterpret_cast<const char*>(b.Ptr()));
 	last = total;

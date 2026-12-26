@@ -4,7 +4,7 @@
 #
 # build_deps.sh [lib ...] -- the C libraries the engine links besides NetSurf's own, each as a static archive for Open C /
 # P.I.P.S. (ARCH=x32 default, or arm), compiled with the pdk's Open C client line (tools/openc_cflags.py):
-#   libcurl 8.10.1 (over the tls repository's mbedTLS), libpng 1.6.44, IJG libjpeg 9f, libwebp 1.4.0 (decoder), Expat 2.6.4, FreeType 2.13.3, quickjs-ng 0.17.0
+#   libcurl 8.10.1 (over the tls repository's OpenSSL), libpng 1.6.44, IJG libjpeg 9f, libwebp 1.4.0 (decoder), Expat 2.6.4, FreeType 2.13.3, quickjs-ng 0.17.0
 # Out: $OUT/lib/*.a and the headers the NetSurf build uses: $OUT/{curl,img,ft,qjs}-include.
 set -eu
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
@@ -22,17 +22,10 @@ for lib in $LIBS; do
     # curl's configure cannot run for this target: our curl_config.h (what it would have found) and the plain-C sources of
     # lib/Makefile.inc. curl.h needs Open C's <sys/select.h> for fd_set (forced in here and in NetSurf's libcurl.pc).
     cp -f "$NSS/recipes/curl_config.h" "$S/lib/curl_config.h"
-    # curl 8.10.1's mbedTLS backend takes mbedtls_ssl_read() == 0 (the server closed TCP without a close_notify) for an
-    # error: a body that ends with the connection (HTTP/1.1 with no Content-Length, e.g. wpt.live's Python server) failed
-    # with CURLE_RECV_ERROR (56, "ssl_read returned: (-0x0000)") after all of it had arrived. It is the end of the body.
-    sed -i 's/^    if(ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)$/    if(ret == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY || !ret)   \/* Phorepoc: EOF *\//' \
-        "$S/lib/vtls/mbedtls.c"
-    grep -q 'Phorepoc: EOF' "$S/lib/vtls/mbedtls.c" || { echo "curl mbedtls.c EOF edit missed"; exit 1; }
-    TLSDIR=$(adaptation_dir tls); MBED=$PHOREPOC_BUILD/tls/mbedtls-src
-    [ -f "$TLS_LIB/libmbedtls.a" ] || { echo "no $TLS_LIB/libmbedtls.a (prebuild.sh builds it from the tls repository)"; exit 1; }
-    # (-iquote lib/: the Open C line has stdapis/openssl on the path, whose rand.h shadowed curl's own "rand.h")
-    write_flags libcurl "${XF[@]}" -include sys/select.h -DHAVE_CONFIG_H -iquote "$S/lib" -I"$NSS/recipes" -I"$S/include" -I"$S/lib" \
-        -DUSE_MBEDTLS=1 '-DMBEDTLS_CONFIG_FILE="phorepoc_mbedtls_config.h"' -I"$TLSDIR/os/src/mbedtls" -I"$MBED/include"
+    [ -f "$TLS_LIB/libssl.a" ] || { echo "no $TLS_LIB/libssl.a (prebuild.sh builds it from the tls repository)"; exit 1; }
+    # (OpenSSL 3's headers before the Open C line, whose stdapis/openssl is 0.9.8; -iquote lib/: curl's own "rand.h")
+    write_flags libcurl -I"$OPENSSL_INC" "${XF[@]}" -include sys/select.h -DHAVE_CONFIG_H -iquote "$S/lib" -I"$NSS/recipes" -I"$S/include" -I"$S/lib" \
+        -DUSE_OPENSSL=1 -DHAVE_OPENSSL_SRP=0
     srcs=$(cd "$S/lib" && printf 'include Makefile.inc\nprint:\n\t@echo $(CSOURCES)\n' | make -s -f - print)
     [ -n "$srcs" ] || { echo "no CSOURCES from curl's lib/Makefile.inc"; exit 1; }
     printf '%s\n' $srcs | archive_lib libcurl "$S/lib"

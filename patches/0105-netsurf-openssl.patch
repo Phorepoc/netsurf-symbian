@@ -1,0 +1,32 @@
+--- a/netsurf/Makefile.config
++++ b/netsurf/Makefile.config
+@@ -1,7 +1,7 @@
+ # NetSurf build configuration for the Nintendo Switch port.
+ 
+-# No OpenSSL port for Switch; TLS comes from curl+mbedtls.
+-override NETSURF_USE_OPENSSL := NO
++# Phorepoc: OpenSSL 3 (the tls repository) under curl; NetSurf reads and keeps the certificate chain of a page with it.
++override NETSURF_USE_OPENSSL := YES
+ 
+ 
+ 
+--- a/netsurf/content/fetchers/about/certificate.c
++++ b/netsurf/content/fetchers/about/certificate.c
+@@ -720,7 +720,7 @@ der_to_certinfo(const uint8_t *der,
+ 
+ 	/* not before date */
+ 	mem = BIO_new(BIO_s_mem());
+-	ASN1_TIME_print(mem, X509_get_notBefore(cert));
++	ASN1_TIME_print(mem, X509_get0_notBefore(cert));
+ 	BIO_get_mem_ptr(mem, &buf);
+ 	(void) BIO_set_close(mem, BIO_NOCLOSE);
+ 	BIO_free(mem);
+@@ -733,7 +733,7 @@ der_to_certinfo(const uint8_t *der,
+ 	/* not after date */
+ 	mem = BIO_new(BIO_s_mem());
+ 	ASN1_TIME_print(mem,
+-			X509_get_notAfter(cert));
++			X509_get0_notAfter(cert));
+ 	BIO_get_mem_ptr(mem, &buf);
+ 	(void) BIO_set_close(mem, BIO_NOCLOSE);
+ 	BIO_free(mem);

@@ -1,7 +1,7 @@
 # netsurf-symbian
 
 This is [NetSurf](https://www.netsurf-browser.org) running on Phorepoc OS, as a web engine for the Phorepoc browser. It's a
-small, fast engine with HTML, CSS, images, https (TLS through mbedTLS) and JavaScript (QuickJS-ng), and it fits devices with
+small, fast engine with HTML, CSS, images, https (TLS 1.3 through OpenSSL) and JavaScript (QuickJS-ng), and it fits devices with
 little memory. The browser app finds it through the web-engine plug-in interface once it's installed.
 
 The engine is never part of an OS image. It ships as a SIS file, `netsurf-symbian-x32.sis` for PC images and
@@ -14,7 +14,7 @@ recipes.
 
 ## Building
 
-NetSurf needs the [tls](https://github.com/Phorepoc/tls) repository for mbedTLS and the certificates the engine trusts, and
+NetSurf needs the [tls](https://github.com/Phorepoc/tls) repository for OpenSSL and the certificates the engine trusts, and
 the [webengine](https://github.com/Phorepoc/webengine) repository for the plug-in interface. Check out core, the
 [pdk](https://github.com/Phorepoc/pdk), tls, webengine and this repository side by side, and run `phe source export -a` once.
 Then build the libraries in the toolchain's base image:

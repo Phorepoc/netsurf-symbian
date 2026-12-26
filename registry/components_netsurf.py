@@ -6,7 +6,7 @@ PHOREPOC_ADAPTATIONS=<board adaptations>:<tls>:<webengine>:<netsurf-symbian>, se
 
 OS paths are relative to the merged OS tree. NetSurf is not in the tree: build.sh makes prebuilt archives under
 $PHOREPOC_BUILD/thirdparty/{x86,arm}/netsurf/lib/ (NetSurf's core and libraries, curl, libpng, libjpeg, libwebp, Expat, FreeType, QuickJS-ng)
-and the mbedTLS archive of the tls layer is .../thirdparty/{x86,arm}/lib/libmbedtls.a, where the "thirdparty/..." paths
+and the OpenSSL archives of the tls layer are .../thirdparty/{x86,arm}/lib/{libssl,libcrypto}.a, where the "thirdparty/..." paths
 resolve; the components link them through x32_archives / arm_archives. The run-time resources (NetSurf's Messages and
 style sheets, the Choices file, the CA bundle) are staged under .../netsurf/res/ and installed to \resource\phenetsurf\.
 
@@ -20,7 +20,7 @@ BUILD = os.environ.get("PHOREPOC_BUILD", "/build")
 _NS_LIBS = ("netsurf", "libwapcaplet", "libparserutils", "libhubbub", "libcss", "libdom", "libnsutils", "libnsbmp", "libnsgif",
             "libutf8proc", "libnsfb", "libnslog", "libnspsl", "libsvgtiny", "libexpat")
 # link order: the browser core first, the libraries it uses behind it
-_LIBS = ("netsurf", "libquickjs", "libcurl", "libmbedtls", "libpng", "libjpeg", "libwebp", "libfreetype", "libcss", "libdom",
+_LIBS = ("netsurf", "libquickjs", "libcurl", "libssl", "libcrypto", "libpng", "libjpeg", "libwebp", "libfreetype", "libcss", "libdom",
          "libhubbub", "libparserutils", "libwapcaplet", "libnsutils", "libnsbmp", "libnsgif", "libutf8proc", "libnsfb",
          "libnslog", "libnspsl", "libsvgtiny", "libexpat")
 _RES = ("Messages", "default.css", "internal.css", "quirks.css", "adblock.css", "welcome.html", "credits.html",
@@ -52,9 +52,14 @@ def _flags(arch):
     return out
 
 
+def _openssl_inc(arch):
+    """OpenSSL 3's headers (tls repository): before Open C's, which has 0.9.8 under the same names (the seed source needs 3)"""
+    return f"{BUILD}/thirdparty/include/openssl3" + (f"-{arch}" if arch in ("arm64", "x64") else "")
+
+
 def _archives(arch):
     tp = _tp(arch)
-    return [f"thirdparty/{tp}/netsurf/lib/{a}.a" if a != "libmbedtls" else f"thirdparty/{tp}/lib/libmbedtls.a" for a in _LIBS]
+    return [f"thirdparty/{tp}/netsurf/lib/{a}.a" if a not in ("libssl", "libcrypto") else f"thirdparty/{tp}/lib/{a}.a" for a in _LIBS]
 
 
 def _res(arch):
@@ -67,19 +72,19 @@ COMPONENTS = {
     # browser frontend discovers and loads it (WebKit's implementation 0xE7016B10 first, then this 0xE7016B11).
     "phewebengine_netsurf": dict(mmp=os.path.join(OS_ROOT, "src/phewebengine_netsurf/group/phewebengine_netsurf.mmp"),
                                  allow_wsd=True, static_ctors=True, cdriver=True, rtti=False,
-                                 # (arm64: the ARM Open C libc has no millisecond clock for mbedTLS either)
-                                 defs=_DEFS + ["PHE_NS_QJS"] + (["MBEDTLS_PLATFORM_MS_TIME_ALT"] if _LP64 == "arm64" else []),
+                                 incs_first=[_openssl_inc(_X)], defs=_DEFS + ["PHE_NS_QJS"],
                                  flags=_flags(_X), rom_data=_res(_X),
                                  x32_archives=_archives("x32"), arm64_archives=_archives("arm64"), x64_archives=_archives("x64"),
                                  # 64-bit (an ELF -shared link, lp64link.py): the archives' names stay unexported and unused code
                                  # is dropped, as the x32 and ARM links do (libwebp's encoder-side WebPGetColorPalette was kept
                                  # and its palette.c callee became a link stub)
                                  ldflags=["-Wl,--exclude-libs,ALL", "-Wl,--gc-sections"]),
-    # The same plug-in on ARM (ARMv6 and up; mbedTLS needs the millisecond clock of entropy_symbian.cpp there).
+    # The same plug-in on ARM (ARMv6 and up).
     "phewebengine_netsurf_arm": dict(mmp=os.path.join(OS_ROOT, "src/phewebengine_netsurf/group/phewebengine_netsurf.mmp"),
                                      rom="phewebengine_netsurf.dll", device=True,
                                      allow_wsd=True, static_ctors=True, cdriver=True, rtti=False,
-                                     defs=_DEFS + ["PHE_NS_QJS", "MBEDTLS_PLATFORM_MS_TIME_ALT"], flags=_flags("arm"),
+                                     incs_first=[_openssl_inc("arm")], arm_incs_first=True,
+                                     defs=_DEFS + ["PHE_NS_QJS"], flags=_flags("arm"),
                                      rom_data=_res("arm"), arm_archives=_archives("arm")),
 }
 

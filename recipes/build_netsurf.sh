@@ -78,12 +78,13 @@ printf 'Name: freetype2\nDescription: FreeType 2.13.3\nVersion: 25.1.19\nCflags:
 printf 'Name: libpng\nDescription: libpng\nVersion: 1.6.44\nCflags: -I%s\nLibs:\n' "$OUT/img-include" > "$PCDIR/libpng.pc"
 printf 'Name: libwebp\nDescription: libwebp\nVersion: 1.4.0\nCflags: -I%s\nLibs:\n' "$OUT/img-include" > "$PCDIR/libwebp.pc"
 printf 'Name: libcurl\nDescription: libcurl\nVersion: 8.10.1\nCflags: -I%s -include sys/select.h\nLibs:\n' "$OUT/curl-include" > "$PCDIR/libcurl.pc"
+printf 'Name: openssl\nDescription: OpenSSL\nVersion: 3.5\nCflags: -I%s\nLibs:\n' "$OPENSSL_INC" > "$PCDIR/openssl.pc"
 export PKG_CONFIG_PATH=$PCDIR PKG_CONFIG_LIBDIR=$PCDIR
 
-# The browser: core + framebuffer front end; curl (+ mbedTLS under it), PNG/JPEG/WebP, SVG (libsvgtiny over libdom's Expat XML binding), FreeType fonts,
+# The browser: core + framebuffer front end; curl (+ OpenSSL under it), PNG/JPEG/WebP, SVG (libsvgtiny over libdom's Expat XML binding), FreeType fonts,
 # the QuickJS-ng handler.
-# Off: OpenSSL (curl uses mbedTLS), Duktape, JPEG XL, RSVG, RISC OS sprites, video, PDF export, the sanitizer.
-NS_BROWSER_ARGS=(TARGET=framebuffer NETSURF_USE_CURL=YES NETSURF_USE_OPENSSL=NO NETSURF_USE_JPEG=YES NETSURF_USE_PNG=YES
+# Off: Duktape, JPEG XL, RSVG, RISC OS sprites, video, PDF export, the sanitizer.
+NS_BROWSER_ARGS=(TARGET=framebuffer NETSURF_USE_CURL=YES NETSURF_USE_OPENSSL=YES NETSURF_USE_JPEG=YES NETSURF_USE_PNG=YES
     NETSURF_USE_DUKTAPE=NO NETSURF_USE_WEBP=YES NETSURF_USE_JPEGXL=NO NETSURF_USE_RSVG=NO NETSURF_USE_ROSPRITE=NO
     NETSURF_USE_VIDEO=NO NETSURF_USE_HARU_PDF=NO NETSURF_USE_LIBICONV_PLUG=NO NETSURF_USE_NSSVG=YES
     NETSURF_FB_FONTLIB=freetype NETSURF_USE_SANITIZER=NO NETSURF_FRAMEBUFFER_RESOURCES=/resource/phenetsurf/
@@ -134,10 +135,6 @@ for lib in $LIBS; do
     for f in "${ALLINC[@]}"; do echo "$f" >> "$od/.flags"; done
     if [ "$lib" = netsurf ]; then
         printf '%s\n' -include "$NSS/os/src/netsurf/nsport_symbian.h" -include sys/select.h "-I$OUT/qjs-include" >> "$od/.flags"
-        # the curl fetcher parses the CA bundle once into a shared mbedTLS chain (patch 0105): mbedTLS's headers with the
-        # configuration curl was built with
-        printf '%s\n' -DNS_SHARED_MBEDTLS_CA '-DMBEDTLS_CONFIG_FILE="phorepoc_mbedtls_config.h"' \
-            "-I$(adaptation_dir tls)/os/src/mbedtls" "-I$PHOREPOC_BUILD/tls/mbedtls-src/include" >> "$od/.flags"
     fi
     # parserutils' own codecs (UTF-8/16, ISO-8859-x, Windows-125x, ASCII) instead of iconv: Open C's iconv_open("UTF-8",
     # "Windows-1252") fails -> every page without a UTF-8 charset = BadEncoding
