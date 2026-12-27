@@ -1133,13 +1133,13 @@ static int e_get_certificate(PheView v, int index, unsigned char *der, int cap, 
 
 #ifdef PHE_NS_MBEDTLS
 /* older phones: the authorities are the package's list, their certificate manager has no say over it */
-int phns_trust_changed(void) { return 0; }
+const char *phns_trust_key(void) { return NULL; }
 #else
 /* ---- the certificate authorities ----------------------------------------------------------------------------------------
  * The system's own list (\resource\ssl\ca-bundle.crt, C: before Z:), else the one that came with this package, both with the
  * changes the user made under Control Panel > Certificates (trust_symbian.h). Engine thread only, like curl. */
 static X509_STORE *trust_store;
-static int trust_serial, trust_flips;
+static int trust_serial;
 
 static char *read_bundle(int *len)
 {
@@ -1200,18 +1200,20 @@ int phns_trust_apply(void *ctx)
 		fresh = make_store(changes, len);
 		free(changes);
 		if (!fresh) { trace("ns: no certificate authorities", NULL); return 0; }
-		if (trust_store) trust_flips = 1;
 		X509_STORE_free(trust_store);              /* (the connections that use it hold it) */
 		trust_store = fresh; trust_serial = serial;
 	}
 	SSL_CTX_set1_cert_store(ctx, trust_store);
 	return 1;
 }
-/* 1 once the authorities changed while the browser ran */
-int phns_trust_changed(void)
+/* A name for the present set of authorities, given to curl as its CApath: curl reuses an open connection or a TLS session only for a
+ * request with the same CApath, so neither outlives a change of the settings. No such directory exists; the authorities come from
+ * phns_trust_apply. */
+const char *phns_trust_key(void)
 {
-	if (trust_store && phorepoc_trust_serial() != trust_serial) trust_flips = 1;
-	return trust_flips;
+	static char key[32];
+	snprintf(key, sizeof key, "authorities-%d", phorepoc_trust_serial());
+	return key;
 }
 #endif
 
